@@ -1,5 +1,5 @@
 name: Start a LastDB node
-description: Download the newest LastDB nightly, verify it, and start it on a fresh empty home for an app's CI job.
+description: Download the newest LastDB nightly (Apple silicon only; run on macos-15), verify it, and start it on a fresh empty home for an app's CI job.
 inputs:
   github-token:
     description: Token that reads EdgeVector/lastdb releases.
@@ -36,7 +36,7 @@ outputs:
     description: Version string in the nightly manifest.
     value: ${{ steps.start.outputs.version }}
   sha256:
-    description: SHA-256 of the nightly Linux tarball.
+    description: SHA-256 of the nightly Apple silicon tarball.
     value: ${{ steps.start.outputs.sha256 }}
   lastdbd-sha256:
     description: SHA-256 of the lastdbd program.
