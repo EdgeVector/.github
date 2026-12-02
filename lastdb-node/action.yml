@@ -5,7 +5,7 @@ inputs:
     description: Token that reads EdgeVector/lastdb releases.
     default: ${{ github.token }}
   start:
-    description: "true starts the node. false only downloads and verifies the programs, for a job that starts its own nodes."
+    description: "true starts the node. false only downloads and verifies the programs and puts them on PATH, for a job that starts its nodes with `lastdb dev up`."
     default: "true"
   start-seconds:
     description: Seconds to wait for the node to report health.

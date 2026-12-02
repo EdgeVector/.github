@@ -57,6 +57,9 @@ fi
   printf 'tag=%s\nrevision=%s\nversion=%s\nsha256=%s\nlastdbd-sha256=%s\n' \
     "$tag" "$revision" "$version" "$archive_sum" "$have"
 } >> "$GITHUB_OUTPUT"
+# The verified programs go on PATH for the later steps of the job, so `lastdb dev up` finds
+# `lastdb` and the `lastdbd` next to it. Callers that start their own node use `start: "false"`.
+echo "$root/bin" >> "$GITHUB_PATH"
 if [ "$START" = false ]; then
   printf 'LastDB nightly: %s at %s, tarball SHA-256 %s, lastdbd SHA-256 %s\n' \
     "$tag" "$revision" "$archive_sum" "$have" | tee -a "$GITHUB_STEP_SUMMARY"
