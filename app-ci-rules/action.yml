@@ -1,0 +1,14 @@
+name: App CI rules
+description: Report, as warnings, where an app repository reaches a LastDB node or starts one the old way.
+inputs:
+  fail-on-findings:
+    description: "true makes the job fail when a rule finds something. The default reports warnings only."
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Scan the repository for the app CI rules
+      shell: bash
+      env:
+        APP_CI_RULES_FAIL: ${{ inputs.fail-on-findings }}
+      run: python3 "$GITHUB_ACTION_PATH/check.py"
