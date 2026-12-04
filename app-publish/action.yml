@@ -1,0 +1,83 @@
+name: Publish LastDB app
+description: Publish an app manifest to the LastDB App Registry using a delegated CI publish key (LASTDB_PUBLISH_KEY), with no running lastdbd daemon.
+inputs:
+  channel:
+    description: "Target registry channel: next or stable."
+    required: false
+    default: "next"
+  manifest:
+    description: "Path to lastdb-app.json in the checked-out repository."
+    required: false
+    default: "lastdb-app.json"
+  publish-key:
+    description: "Delegated CI publish key (lastdb_pub_v1_... from lastdb app publish-key create)."
+    required: true
+  skip-if-unchanged:
+    description: "Skip cleanly when the manifest version is already listed on the target channel."
+    required: false
+    default: "true"
+  require-main-tip:
+    description: "Skip cleanly when HEAD is no longer the current tip of main."
+    required: false
+    default: "true"
+  require-check-name:
+    description: "Optional GitHub check-run name that must have succeeded on HEAD before publishing (requires checks: read)."
+    required: false
+    default: ""
+  github-token:
+    description: "Token for downloading EdgeVector/lastdb nightlies and reading commit/check status."
+    required: false
+    default: ${{ github.token }}
+outputs:
+  published:
+    description: "true when a registry publish succeeded, false when skipped."
+    value: ${{ steps.publish.outputs.published || 'false' }}
+  app-id:
+    description: "Published or checked app_id."
+    value: ${{ steps.check.outputs.app_id }}
+  version:
+    description: "Manifest version."
+    value: ${{ steps.check.outputs.version }}
+  sha:
+    description: "Checked-out commit SHA."
+    value: ${{ steps.check.outputs.sha }}
+  channel:
+    description: "Target registry channel."
+    value: ${{ inputs.channel }}
+runs:
+  using: composite
+  steps:
+    - name: Check publish eligibility and version status
+      id: check
+      shell: bash
+      env:
+        LASTDB_PUBLISH_KEY: ${{ inputs.publish-key }}
+        PUBLISH_CHANNEL: ${{ inputs.channel }}
+        PUBLISH_MANIFEST: ${{ inputs.manifest }}
+        SKIP_IF_UNCHANGED: ${{ inputs.skip-if-unchanged }}
+        REQUIRE_MAIN_TIP: ${{ inputs.require-main-tip }}
+        REQUIRE_CHECK_NAME: ${{ inputs.require-check-name }}
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: python3 "$GITHUB_ACTION_PATH/publish.py" --mode check
+
+    - name: Download and verify latest LastDB CLI (no daemon)
+      id: lastdb
+      if: steps.check.outputs.should_publish == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        START: "false"
+        START_SECONDS: "120"
+      run: bash "$GITHUB_ACTION_PATH/../lastdb-node/start.sh"
+
+    - name: Publish app declaration to LastDB App Registry
+      id: publish
+      if: steps.check.outputs.should_publish == 'true'
+      shell: bash
+      env:
+        LASTDB_BIN: ${{ steps.lastdb.outputs.lastdb }}
+        LASTDB_TAG: ${{ steps.lastdb.outputs.tag }}
+        LASTDB_PUBLISH_KEY: ${{ inputs.publish-key }}
+        PUBLISH_CHANNEL: ${{ inputs.channel }}
+        PUBLISH_MANIFEST: ${{ inputs.manifest }}
+      run: python3 "$GITHUB_ACTION_PATH/publish.py" --mode publish
