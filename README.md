@@ -18,6 +18,7 @@ Callers pin these composite actions by full 40-character commit SHA so repositor
 
 ## Shared app CI on a real LastDB node
 
+- `EdgeVector/.github/app-publish@<sha>` — publish a LastDB app from CI with a delegated `LASTDB_PUBLISH_KEY` secret (no running `lastdbd`, no root identity key). Checks `main`-tip currency, optional required check-run status, and target-channel version status before fetching the verified nightly CLI via `lastdb-node` (`start: "false"`). Apple silicon macOS runners only (`runs-on: macos-15`).
 - `EdgeVector/.github/lastdb-node@<sha>` — download the newest `EdgeVector/lastdb` nightly, verify its checksums, and start it on a fresh empty home. An app's job then runs its real commands against the socket in `LASTDB_SOCKET_PATH` (also the `socket` output). The job summary records the nightly tag, source commit, checksum, API version and home marker. With `start: "false"` it only fetches and verifies the programs and puts their directory on `PATH`, so a later step runs `lastdb dev up` (the way an app job should start a node). Apple silicon macOS runners only (`runs-on: macos-15`): LastDB releases only the `aarch64-apple-darwin` build since EdgeVector/lastdb#1985.
 
 ```yaml
