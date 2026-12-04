@@ -102,8 +102,6 @@ def decode_publish_key(raw: str) -> tuple[str, str, str | None]:
     scoped_app = payload.get("app_id")
     if env_name not in REGISTRY_API_URLS or not isinstance(api_key, str) or not api_key.startswith("em_"):
         raise SystemExit("app-publish: LASTDB_PUBLISH_KEY has invalid environment or API key")
-    # Defense-in-depth masking for embedded API key in GitHub Actions logs.
-    print(f"::add-mask::{api_key}", flush=True)
     return env_name, api_key, scoped_app if isinstance(scoped_app, str) else None
 
 
