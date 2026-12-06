@@ -549,25 +549,45 @@ def clean_qual_env(lastdb_bin: str) -> dict[str, str]:
     bin_dir = str(Path(lastdb_bin).resolve(strict=True).parent)
     env["PATH"] = bin_dir + os.pathsep + env.get("PATH", os.defpath)
     env["GIT_TERMINAL_PROMPT"] = "0"
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
     return env
 
 
 def configure_edgevector_source_auth(env: dict[str, str], config_dir: Path) -> None:
-    """Let qualification clone private EdgeVector app dependencies without prompts."""
-    token = env.get("GH_TOKEN", "").strip()
-    if not token:
-        return
+    """Disable system credential helpers (e.g. macOS osxkeychain under isolated HOME)
+    and let qualification clone private EdgeVector app dependencies without prompts."""
     config_path = config_dir / "gitconfig"
-    encoded_token = urllib.parse.quote(token, safe="")
-    config_path.write_text(
-        "[url \"https://x-access-token:"
-        + encoded_token
-        + "@github.com/EdgeVector/\"]\n"
-        "\tinsteadOf = https://github.com/EdgeVector/\n",
-        encoding="utf-8",
-    )
+    lines = ["[credential]\n\thelper =\n"]
+    token = env.get("GH_TOKEN", "").strip()
+    if token:
+        encoded_token = urllib.parse.quote(token, safe="")
+        lines.append(
+            "[url \"https://x-access-token:"
+            + encoded_token
+            + "@github.com/EdgeVector/\"]\n"
+            "\tinsteadOf = https://github.com/EdgeVector/\n"
+        )
+    config_path.write_text("".join(lines), encoding="utf-8")
     os.chmod(config_path, 0o600)
     env["GIT_CONFIG_GLOBAL"] = str(config_path)
+
+
+def resolve_rust_sysroot_bin(env: dict[str, str]) -> str | None:
+    """Resolve real rustc/cargo toolchain bin dir before HOME is isolated, because
+    lastdb app install clears RUSTUP_HOME when running prepare steps."""
+    try:
+        out = subprocess.check_output(
+            ["rustc", "--print", "sysroot"],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=10,
+        ).strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    cand = Path(out) / "bin" if out else None
+    return str(cand) if cand and cand.is_dir() else None
 
 
 def qualify_public(lastdb_bin: str, env_name: str, app_id: str, target_sha: str) -> str:
@@ -587,8 +607,12 @@ def qualify_public(lastdb_bin: str, env_name: str, app_id: str, target_sha: str)
     ):
         if var_name not in env and (real_home / rel_dir).is_dir():
             env[var_name] = str(real_home / rel_dir)
+    rust_sysroot_bin = resolve_rust_sysroot_bin(env)
     env["HOME"] = str(qual_home)
-    env["PATH"] = str(qual_bin) + os.pathsep + env.get("PATH", os.defpath)
+    extra_path = [str(qual_bin)]
+    if rust_sysroot_bin:
+        extra_path.append(rust_sysroot_bin)
+    env["PATH"] = os.pathsep.join(extra_path) + os.pathsep + env.get("PATH", os.defpath)
     configure_edgevector_source_auth(env, session_dir)
     try:
         up = subprocess.run(
