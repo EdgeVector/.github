@@ -1,0 +1,39 @@
+# app-promote-stable
+
+Qualifies a `next`-listed LastDB app release against the **released Homebrew `stable` LastDB** binary (`edgevector/lastdb/lastdb`) and automatically promotes that exact commit to the `stable` registry channel using a delegated `LASTDB_PUBLISH_KEY` secret.
+
+## What it does
+
+1. **Fast pre-check (before installing Homebrew LastDB):**
+   - Verifies `HEAD` is still the current tip of `main` (when `require-main-tip: "true"`).
+   - Verifies an optional upstream check-run succeeded on `HEAD` (when `require-check-name` is set).
+   - Queries `GET <registry_api>/v1/apps/<app_id>` with `LASTDB_PUBLISH_KEY`:
+     - Skips cleanly when `lastdb-app.json`'s `version` is already listed on `stable` (when `skip-if-unchanged: "true"`).
+     - Resolves the exact `next`-listed commit (`target_sha`) for `version` and verifies it is an ancestor of `HEAD` (`actions/checkout` must pass `fetch-depth: 0`).
+   - Checks the live `stable` signed catalogue (`releases.signed.json`) to confirm every declared dependency range in `dependencies` is already satisfied on `stable`.
+2. **Qualifies on released Homebrew `stable` LastDB (`macos-15`):**
+   - Installs `edgevector/lastdb/lastdb` from Homebrew and verifies it is a non-nightly stable release.
+   - **Public apps:** boots an isolated `lastdb dev up` session on Homebrew `stable`, installs the signed `next` listing (`lastdb app install <app> --channel next --accept-install`, approving only declared dependency plans), verifies `lastdb app status <app> --check --json` reports `state == "current"` and `installed_release == target_sha`, and deletes the session.
+   - **Private apps:** runs `lastdb dev check --json` on a disposable copy of `target_sha` using Homebrew `stable` (verifying `prepare`, schemas, grants, and `probe`).
+3. **Promotes to `stable`:**
+   - Publishes `target_sha` to `--channel stable` using the same Homebrew `stable` `lastdb` binary (daemon-free, empty temp `--data-dir`), so the signed `stable` listing records the exact Homebrew `stable` `lastdb_build` that qualified it.
+
+## Usage
+
+Pin by full 40-character commit SHA and run on Apple Silicon macOS (`runs-on: macos-15`) after `EdgeVector/.github/app-publish` has published `next`:
+
+```yaml
+jobs:
+  promote-stable:
+    needs: publish-next
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: EdgeVector/.github/app-promote-stable@<40-char-sha>
+        with:
+          publish-key: ${{ secrets.LASTDB_PUBLISH_KEY }}
+```
