@@ -556,6 +556,20 @@ def qualify_public(lastdb_bin: str, env_name: str, app_id: str, target_sha: str)
     # Keep Unix socket paths well under macOS 104-byte sun_path limit.
     session_dir = Path(tempfile.mkdtemp(prefix="ldb-q-", dir="/tmp")).resolve()
     os.chmod(session_dir, 0o700)
+    qual_home = session_dir / "home"
+    qual_bin = qual_home / ".local" / "bin"
+    qual_bin.mkdir(parents=True, mode=0o700)
+    (qual_bin / "lastdb").symlink_to(Path(lastdb_bin).resolve(strict=True))
+    real_home = Path.home()
+    for var_name, rel_dir in (
+        ("RUSTUP_HOME", ".rustup"),
+        ("CARGO_HOME", ".cargo"),
+        ("BUN_INSTALL", ".bun"),
+    ):
+        if var_name not in env and (real_home / rel_dir).is_dir():
+            env[var_name] = str(real_home / rel_dir)
+    env["HOME"] = str(qual_home)
+    env["PATH"] = str(qual_bin) + os.pathsep + env.get("PATH", os.defpath)
     try:
         up = subprocess.run(
             [lastdb_bin, "dev", "--session", "promote", "up", "--json"],
