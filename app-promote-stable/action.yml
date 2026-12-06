@@ -21,7 +21,7 @@ inputs:
     required: false
     default: ""
   github-token:
-    description: "Token for reading commit/check status and fetching exact-source CI artifacts during prepare."
+    description: "Token for reading commit/check status, fetching exact-source CI artifacts, and cloning private EdgeVector app dependencies during qualification."
     required: false
     default: ${{ github.token }}
 outputs:
