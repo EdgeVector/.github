@@ -1,0 +1,105 @@
+name: Qualify and promote LastDB app to stable
+description: Qualify a next-listed LastDB app release against the released Homebrew stable LastDB binary and promote that exact commit to the stable registry channel using LASTDB_PUBLISH_KEY.
+inputs:
+  manifest:
+    description: "Path to lastdb-app.json in the checked-out repository."
+    required: false
+    default: "lastdb-app.json"
+  publish-key:
+    description: "Delegated CI publish key (lastdb_pub_v1_... from lastdb app publish-key create)."
+    required: true
+  skip-if-unchanged:
+    description: "Skip cleanly when the manifest version is already listed on stable."
+    required: false
+    default: "true"
+  require-main-tip:
+    description: "Skip cleanly when HEAD is no longer the current tip of main."
+    required: false
+    default: "true"
+  require-check-name:
+    description: "Optional GitHub check-run name that must have succeeded on HEAD before promoting (requires checks: read)."
+    required: false
+    default: ""
+  github-token:
+    description: "Token for reading commit/check status and fetching exact-source CI artifacts during prepare."
+    required: false
+    default: ${{ github.token }}
+outputs:
+  promoted:
+    description: "true when the app was qualified on Homebrew stable LastDB and published to stable, false when skipped."
+    value: ${{ steps.promote.outputs.promoted || 'false' }}
+  app-id:
+    description: "Checked or promoted app_id."
+    value: ${{ steps.check.outputs.app_id }}
+  version:
+    description: "Manifest version."
+    value: ${{ steps.check.outputs.version }}
+  sha:
+    description: "Exact next-listed commit SHA qualified and promoted to stable."
+    value: ${{ steps.check.outputs.target_sha }}
+  homebrew-lastdb-version:
+    description: "Released Homebrew stable LastDB version used for qualification."
+    value: ${{ steps.homebrew.outputs.version || '' }}
+runs:
+  using: composite
+  steps:
+    - name: Check stable promotion eligibility and dependency closure
+      id: check
+      shell: bash
+      env:
+        LASTDB_PUBLISH_KEY: ${{ inputs.publish-key }}
+        PUBLISH_MANIFEST: ${{ inputs.manifest }}
+        SKIP_IF_UNCHANGED: ${{ inputs.skip-if-unchanged }}
+        REQUIRE_MAIN_TIP: ${{ inputs.require-main-tip }}
+        REQUIRE_CHECK_NAME: ${{ inputs.require-check-name }}
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: python3 "$GITHUB_ACTION_PATH/promote.py" --mode check
+
+    - name: Set up Bun for app manifest prepare/probe hooks
+      if: steps.check.outputs.should_promote == 'true'
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      with:
+        bun-version: "1.3.10"
+
+    - name: Install released Homebrew stable LastDB
+      id: homebrew
+      if: steps.check.outputs.should_promote == 'true'
+      shell: bash
+      env:
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      run: |
+        set -euo pipefail
+        if [[ "$(uname -s)-$(uname -m)" != "Darwin-arm64" ]]; then
+          echo "app-promote-stable: requires an Apple Silicon macOS runner (macos-15)" >&2
+          exit 1
+        fi
+        brew install edgevector/lastdb/lastdb
+        lastdb_bin="$(brew --prefix)/bin/lastdb"
+        lastdbd_bin="$(brew --prefix)/bin/lastdbd"
+        test -x "$lastdb_bin"
+        test -x "$lastdbd_bin"
+        raw_ver="$("$lastdb_bin" --version)"
+        ver="${raw_ver#lastdb }"
+        if [[ -z "$ver" || "$ver" == *nightly* ]]; then
+          echo "app-promote-stable: expected released Homebrew stable LastDB, got '$raw_ver'" >&2
+          exit 1
+        fi
+        echo "Installed Homebrew stable LastDB: $raw_ver ($lastdb_bin)"
+        {
+          echo "lastdb=$lastdb_bin"
+          echo "version=$ver"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Qualify against Homebrew stable LastDB and publish to stable
+      id: promote
+      if: steps.check.outputs.should_promote == 'true'
+      shell: bash
+      env:
+        LASTDB_BIN: ${{ steps.homebrew.outputs.lastdb }}
+        HOMEBREW_LASTDB_VERSION: ${{ steps.homebrew.outputs.version }}
+        LASTDB_PUBLISH_KEY: ${{ inputs.publish-key }}
+        PUBLISH_MANIFEST: ${{ inputs.manifest }}
+        TARGET_SHA: ${{ steps.check.outputs.target_sha }}
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: python3 "$GITHUB_ACTION_PATH/promote.py" --mode promote
