@@ -15,6 +15,7 @@ import sys
 import tempfile
 import urllib.error
 import urllib.request
+import urllib.parse
 
 REGISTRY_API_URLS = {
     "dev": "https://kn2b53tt1c.execute-api.us-east-1.amazonaws.com",
@@ -551,6 +552,24 @@ def clean_qual_env(lastdb_bin: str) -> dict[str, str]:
     return env
 
 
+def configure_edgevector_source_auth(env: dict[str, str], config_dir: Path) -> None:
+    """Let qualification clone private EdgeVector app dependencies without prompts."""
+    token = env.get("GH_TOKEN", "").strip()
+    if not token:
+        return
+    config_path = config_dir / "gitconfig"
+    encoded_token = urllib.parse.quote(token, safe="")
+    config_path.write_text(
+        "[url \"https://x-access-token:"
+        + encoded_token
+        + "@github.com/EdgeVector/\"]\n"
+        "\tinsteadOf = https://github.com/EdgeVector/\n",
+        encoding="utf-8",
+    )
+    os.chmod(config_path, 0o600)
+    env["GIT_CONFIG_GLOBAL"] = str(config_path)
+
+
 def qualify_public(lastdb_bin: str, env_name: str, app_id: str, target_sha: str) -> str:
     env = clean_qual_env(lastdb_bin)
     # Keep Unix socket paths well under macOS 104-byte sun_path limit.
@@ -570,6 +589,7 @@ def qualify_public(lastdb_bin: str, env_name: str, app_id: str, target_sha: str)
             env[var_name] = str(real_home / rel_dir)
     env["HOME"] = str(qual_home)
     env["PATH"] = str(qual_bin) + os.pathsep + env.get("PATH", os.defpath)
+    configure_edgevector_source_auth(env, session_dir)
     try:
         up = subprocess.run(
             [lastdb_bin, "dev", "--session", "promote", "up", "--json"],
@@ -704,6 +724,7 @@ def qualify_private(lastdb_bin: str, worktree: Path, app_id: str) -> None:
     target = copy_dir / "checkout"
     try:
         shutil.copytree(worktree, target, symlinks=True)
+        configure_edgevector_source_auth(env, copy_dir)
         proc = subprocess.run(
             [lastdb_bin, "dev", "check", "--json"],
             cwd=str(target),
