@@ -2,8 +2,8 @@
 
 Org-wide defaults and SHA-pinned GitHub Actions composite policy checks for `EdgeVector/*` repositories.
 
-The public LastDB URL is https://thelastdb.com.
-First-run LastDB install instructions are at https://thelastdb.com/llms.txt.
+The public LastDB URL is https://lastdb.com.
+First-run LastDB install instructions are at https://lastdb.com/llms.txt.
 
 ## Shared SHA-pinned CI policy actions
 
@@ -33,5 +33,3 @@ steps:
 A job that starts its own nodes passes `start: "false"`. The action then only downloads and verifies, and the job reads the `lastdbd`, `lastdb`, `tag`, `revision`, `version` and `sha256` outputs.
 
 The node holds generated data only and ends with the job. The home allows `POST /api/schemas/seed-system` with `isolated_copy: true`, so a job can declare its own schemas.
-
-Factory: ship-feature-v4-gate live since 2026-08-26 (design gate + review loop)
