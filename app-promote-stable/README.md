@@ -36,4 +36,9 @@ jobs:
       - uses: EdgeVector/.github/app-promote-stable@<40-char-sha>
         with:
           publish-key: ${{ secrets.LASTDB_PUBLISH_KEY }}
+          source-app-id: ${{ secrets.EDGEVECTOR_APP_ID }}
+          source-app-private-key: ${{ secrets.EDGEVECTOR_APP_PRIVATE_KEY }}
+          source-token: ${{ secrets.APP_SOURCE_TOKEN || secrets.APP_SOURCE_READ_TOKEN || secrets.GH_PAT }}
 ```
+
+Keep `github-token` at its default (`${{ github.token }}`) so `--mode check` and any `gh` subprocesses during qualification stay on the repo's own token pool (`1,000/hr` per repo) while private `EdgeVector/*` source clones use Git smart HTTP (`0` REST API cost) via `source-app-*` (`15,000/hr` org App pool) or `source-token`.

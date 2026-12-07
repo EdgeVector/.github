@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,6 @@ import sys
 import tempfile
 import urllib.error
 import urllib.request
-import urllib.parse
 
 REGISTRY_API_URLS = {
     "dev": "https://kn2b53tt1c.execute-api.us-east-1.amazonaws.com",
@@ -51,6 +51,9 @@ STRIP_ENV_KEYS = (
     "EXEMEM_ENV",
     "EXEMEM_API_URL",
     "LASTDB_APPS_ROOT",
+    "EDGEVECTOR_SOURCE_TOKEN",
+    "EDGEVECTOR_APP_ID",
+    "EDGEVECTOR_APP_PRIVATE_KEY",
 )
 
 
@@ -544,8 +547,34 @@ def mode_check() -> None:
     set_output("should_promote", "true")
 
 
+def load_source_auth_helper():
+    helper_path = Path(__file__).resolve().parent.parent / "edgevector-source-auth" / "mint_app_token.py"
+    spec = importlib.util.spec_from_file_location("edgevector_mint_app_token", helper_path)
+    if spec is None or spec.loader is None:
+        raise SystemExit(f"app-promote-stable: missing source auth helper at {helper_path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _strip_source_token_from_gh_env(env: dict[str, str], disallowed: set[str]) -> None:
+    if not disallowed:
+        return
+    repo_token = os.environ.get("GITHUB_TOKEN", "").strip()
+    if repo_token in disallowed:
+        repo_token = ""
+    for key in ("GH_TOKEN", "GITHUB_TOKEN"):
+        if env.get(key, "").strip() in disallowed:
+            env.pop(key, None)
+    if "GH_TOKEN" not in env and repo_token:
+        env["GH_TOKEN"] = repo_token
+
+
 def clean_qual_env(lastdb_bin: str) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k not in STRIP_ENV_KEYS}
+    explicit_source = os.environ.get("EDGEVECTOR_SOURCE_TOKEN", "").strip()
+    if explicit_source:
+        _strip_source_token_from_gh_env(env, {explicit_source})
     bin_dir = str(Path(lastdb_bin).resolve(strict=True).parent)
     env["PATH"] = bin_dir + os.pathsep + env.get("PATH", os.defpath)
     env["GIT_TERMINAL_PROMPT"] = "0"
@@ -555,21 +584,32 @@ def clean_qual_env(lastdb_bin: str) -> dict[str, str]:
 
 def configure_edgevector_source_auth(env: dict[str, str], config_dir: Path) -> None:
     """Disable system credential helpers (e.g. macOS osxkeychain under isolated HOME)
-    and let qualification clone private EdgeVector app dependencies without prompts."""
-    config_path = config_dir / "gitconfig"
-    lines = ["[credential]\n\thelper =\n"]
-    token = env.get("GH_TOKEN", "").strip()
-    if token:
-        encoded_token = urllib.parse.quote(token, safe="")
-        lines.append(
-            "[url \"https://x-access-token:"
-            + encoded_token
-            + "@github.com/EdgeVector/\"]\n"
-            "\tinsteadOf = https://github.com/EdgeVector/\n"
+    and configure zero-REST Git smart HTTP clones for private EdgeVector dependencies."""
+    raw_app_id = (env.pop("EDGEVECTOR_APP_ID", "") or os.environ.get("EDGEVECTOR_APP_ID", "")).strip()
+    raw_app_key = (
+        env.pop("EDGEVECTOR_APP_PRIVATE_KEY", "") or os.environ.get("EDGEVECTOR_APP_PRIVATE_KEY", "")
+    ).strip()
+    explicit_source = (
+        env.pop("EDGEVECTOR_SOURCE_TOKEN", "") or os.environ.get("EDGEVECTOR_SOURCE_TOKEN", "")
+    ).strip()
+    fallback_gh = env.get("GH_TOKEN", "").strip()
+    helper = load_source_auth_helper()
+    try:
+        token, auth_mode = helper.resolve_source_auth(
+            app_id=raw_app_id,
+            app_private_key=raw_app_key,
+            source_token=explicit_source,
+            fallback_token=fallback_gh,
+            caller="app-promote-stable",
         )
-    config_path.write_text("".join(lines), encoding="utf-8")
-    os.chmod(config_path, 0o600)
+    except (ValueError, RuntimeError) as exc:
+        raise SystemExit(str(exc)) from None
+
+    config_path = helper.write_edgevector_gitconfig(config_dir / "gitconfig", token)
     env["GIT_CONFIG_GLOBAL"] = str(config_path)
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    disallowed = {t for t in (explicit_source, token if auth_mode == "github-app" else "") if t}
+    _strip_source_token_from_gh_env(env, disallowed)
 
 
 def resolve_rust_sysroot_bin(env: dict[str, str]) -> str | None:
