@@ -42,3 +42,5 @@ jobs:
 ```
 
 Keep `github-token` at its default (`${{ github.token }}`) so `--mode check` and any `gh` subprocesses during qualification stay on the repo's own token pool (`1,000/hr` per repo) while private `EdgeVector/*` source clones use Git smart HTTP (`0` REST API cost) via `source-app-*` (`15,000/hr` org App pool) or `source-token`.
+
+Publishing with a `prod` `LASTDB_PUBLISH_KEY` requires no extra endpoint configuration. When targeting `dev`, provide `LASTDB_DEV_ENVIRONMENTS_JSON` (in `env` or via the `dev-environments-json` input, matching `EdgeVector/lastdb#2269`) or explicit `LASTDB_REGISTRY_API_URL` / `LASTDB_REGISTRY_INDEX_URL` overrides.

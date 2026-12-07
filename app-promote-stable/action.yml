@@ -36,6 +36,10 @@ inputs:
     description: "Optional GitHub App PEM private key paired with source-app-id."
     required: false
     default: ""
+  dev-environments-json:
+    description: "Optional JSON payload defining DEV registry endpoints (LASTDB_DEV_ENVIRONMENTS_JSON); required when publish-key targets dev unless already set in env."
+    required: false
+    default: ""
 outputs:
   promoted:
     description: "true when the app was qualified on Homebrew stable LastDB and published to stable, false when skipped."
@@ -65,6 +69,7 @@ runs:
         REQUIRE_MAIN_TIP: ${{ inputs.require-main-tip }}
         REQUIRE_CHECK_NAME: ${{ inputs.require-check-name }}
         GH_TOKEN: ${{ inputs.github-token }}
+        INPUT_DEV_ENVIRONMENTS_JSON: ${{ inputs.dev-environments-json }}
       run: python3 "$GITHUB_ACTION_PATH/promote.py" --mode check
 
     - name: Set up Bun for app manifest prepare/probe hooks
@@ -118,4 +123,5 @@ runs:
         EDGEVECTOR_SOURCE_TOKEN: ${{ inputs.source-token }}
         EDGEVECTOR_APP_ID: ${{ inputs.source-app-id }}
         EDGEVECTOR_APP_PRIVATE_KEY: ${{ inputs.source-app-private-key }}
+        INPUT_DEV_ENVIRONMENTS_JSON: ${{ inputs.dev-environments-json }}
       run: python3 "$GITHUB_ACTION_PATH/promote.py" --mode promote
