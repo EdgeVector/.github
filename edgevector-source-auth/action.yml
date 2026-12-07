@@ -1,0 +1,46 @@
+name: Configure EdgeVector Git smart HTTP source auth
+description: >-
+  Configure isolated Git smart HTTP authentication for EdgeVector/* repositories
+  using a GitHub App installation token (15,000/hr org pool) or fallback source
+  token without overwriting GH_TOKEN in GITHUB_ENV.
+inputs:
+  source-token:
+    description: "Optional cross-repo read token used ONLY for Git smart HTTP clones of private EdgeVector repositories (0 REST API cost)."
+    required: false
+    default: ""
+  app-id:
+    description: "Optional GitHub App ID for minting a short-lived EdgeVector installation token (15,000/hr org pool) instead of a personal PAT."
+    required: false
+    default: ""
+  app-private-key:
+    description: "Optional GitHub App PEM private key paired with app-id."
+    required: false
+    default: ""
+  config-path:
+    description: "Path for the isolated 0600 Git config file exported as GIT_CONFIG_GLOBAL (defaults to <runner.temp>/edgevector-source.gitconfig)."
+    required: false
+    default: ""
+  required:
+    description: "Fail when neither (app-id + app-private-key) nor source-token is provided."
+    required: false
+    default: "true"
+outputs:
+  config-path:
+    description: "Absolute path to the isolated Git config file written with mode 0600."
+    value: ${{ steps.configure.outputs.config_path }}
+  auth-mode:
+    description: "Authentication mode configured: github-app, source-token, or none."
+    value: ${{ steps.configure.outputs.auth_mode }}
+runs:
+  using: composite
+  steps:
+    - name: Configure EdgeVector Git smart HTTP source auth
+      id: configure
+      shell: bash
+      env:
+        EDGEVECTOR_SOURCE_TOKEN: ${{ inputs.source-token }}
+        EDGEVECTOR_APP_ID: ${{ inputs.app-id }}
+        EDGEVECTOR_APP_PRIVATE_KEY: ${{ inputs.app-private-key }}
+        EDGEVECTOR_SOURCE_CONFIG_PATH: ${{ inputs.config-path || format('{0}/edgevector-source.gitconfig', runner.temp) }}
+        EDGEVECTOR_SOURCE_REQUIRED: ${{ inputs.required }}
+      run: python3 "$GITHUB_ACTION_PATH/mint_app_token.py" --mode setup

@@ -21,9 +21,21 @@ inputs:
     required: false
     default: ""
   github-token:
-    description: "Token for reading commit/check status, fetching exact-source CI artifacts, and cloning private EdgeVector app dependencies during qualification."
+    description: "Token for GitHub REST API checks (require-main-tip, require-check-name); defaults to github.token. Also used as last-resort source clone fallback only when source-token and source-app-* are unset."
     required: false
     default: ${{ github.token }}
+  source-token:
+    description: "Optional cross-repo read token used ONLY for Git smart HTTP clones of private EdgeVector app dependencies (0 REST API cost). Falls back to github-token."
+    required: false
+    default: ""
+  source-app-id:
+    description: "Optional GitHub App ID for minting a short-lived EdgeVector installation token (15,000/hr org pool) instead of a personal PAT."
+    required: false
+    default: ""
+  source-app-private-key:
+    description: "Optional GitHub App PEM private key paired with source-app-id."
+    required: false
+    default: ""
 outputs:
   promoted:
     description: "true when the app was qualified on Homebrew stable LastDB and published to stable, false when skipped."
@@ -102,4 +114,8 @@ runs:
         PUBLISH_MANIFEST: ${{ inputs.manifest }}
         TARGET_SHA: ${{ steps.check.outputs.target_sha }}
         GH_TOKEN: ${{ inputs.github-token }}
+        GITHUB_TOKEN: ${{ github.token }}
+        EDGEVECTOR_SOURCE_TOKEN: ${{ inputs.source-token }}
+        EDGEVECTOR_APP_ID: ${{ inputs.source-app-id }}
+        EDGEVECTOR_APP_PRIVATE_KEY: ${{ inputs.source-app-private-key }}
       run: python3 "$GITHUB_ACTION_PATH/promote.py" --mode promote
