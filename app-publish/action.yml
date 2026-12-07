@@ -71,6 +71,8 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github-token }}
+        # Publication keeps the newest nightly CLI, as before the channel input existed.
+        CHANNEL: nightly
         START: "false"
         START_SECONDS: "120"
       run: bash "$GITHUB_ACTION_PATH/../lastdb-node/start.sh"
