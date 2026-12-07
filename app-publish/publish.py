@@ -16,10 +16,11 @@ import tempfile
 import urllib.error
 import urllib.request
 
+PROD_REGISTRY_API_URL = "https://t37yopm41e.execute-api.us-east-1.amazonaws.com"
 REGISTRY_API_URLS = {
-    "dev": "https://kn2b53tt1c.execute-api.us-east-1.amazonaws.com",
-    "prod": "https://t37yopm41e.execute-api.us-east-1.amazonaws.com",
+    "prod": PROD_REGISTRY_API_URL,
 }
+VALID_ENVIRONMENTS = ("dev", "prod")
 PUBLISH_KEY_PREFIX = "lastdb_pub_v1_"
 PRIVATE_PREFIX_RE = re.compile(r"/private/[0-9a-f]{32}", re.IGNORECASE)
 STRIP_ENV_KEYS = (
@@ -33,6 +34,7 @@ STRIP_ENV_KEYS = (
     "EXEMEM_ENV",
     "EXEMEM_API_URL",
     "LASTDB_APPS_ROOT",
+    "INPUT_DEV_ENVIRONMENTS_JSON",
 )
 
 
@@ -83,6 +85,61 @@ def load_manifest() -> tuple[Path, str, str]:
     return manifest_path, app_id, version
 
 
+def _validate_https_url(url: str, source: str) -> str:
+    trimmed = url.strip().rstrip("/")
+    if not trimmed.startswith("https://") or len(trimmed) <= len("https://"):
+        raise SystemExit(f"app-publish: {source} must be an https:// URL")
+    return trimmed
+
+
+def _dev_environments_raw() -> str:
+    return (
+        os.environ.get("LASTDB_DEV_ENVIRONMENTS_JSON")
+        or os.environ.get("INPUT_DEV_ENVIRONMENTS_JSON")
+        or ""
+    ).strip()
+
+
+def resolve_dev_url(field_name: str, override_env: str) -> str:
+    override = os.environ.get(override_env, "").strip()
+    if override:
+        return _validate_https_url(override, override_env)
+    raw_json = _dev_environments_raw()
+    if not raw_json:
+        raise SystemExit(
+            f"app-publish: dev {field_name} is not configured; set LASTDB_DEV_ENVIRONMENTS_JSON or {override_env}"
+        )
+    try:
+        payload = json.loads(raw_json)
+    except ValueError:
+        raise SystemExit("app-publish: LASTDB_DEV_ENVIRONMENTS_JSON is not valid JSON") from None
+    if not isinstance(payload, dict):
+        raise SystemExit("app-publish: LASTDB_DEV_ENVIRONMENTS_JSON must be a JSON object")
+    if "environments" in payload:
+        envs = payload.get("environments")
+        entry = envs.get("dev") if isinstance(envs, dict) else None
+    else:
+        entry = payload
+    if not isinstance(entry, dict):
+        raise SystemExit(
+            f"app-publish: LASTDB_DEV_ENVIRONMENTS_JSON is missing dev entry for {field_name}"
+        )
+    value = entry.get(field_name)
+    if not isinstance(value, str) or not value.strip():
+        raise SystemExit(
+            f"app-publish: LASTDB_DEV_ENVIRONMENTS_JSON is missing non-empty dev {field_name}"
+        )
+    return _validate_https_url(value, f"LASTDB_DEV_ENVIRONMENTS_JSON dev {field_name}")
+
+
+def resolve_registry_api_url(env_name: str) -> str:
+    if env_name == "prod":
+        return REGISTRY_API_URLS["prod"]
+    if env_name == "dev":
+        return resolve_dev_url("registry_api", "LASTDB_REGISTRY_API_URL")
+    raise SystemExit(f"app-publish: unsupported environment '{env_name}'")
+
+
 def decode_publish_key(raw: str) -> tuple[str, str, str | None]:
     trimmed = raw.strip()
     if not trimmed:
@@ -100,7 +157,7 @@ def decode_publish_key(raw: str) -> tuple[str, str, str | None]:
     env_name = payload.get("env")
     api_key = payload.get("api_key", "")
     scoped_app = payload.get("app_id")
-    if env_name not in REGISTRY_API_URLS or not isinstance(api_key, str) or not api_key.startswith("em_"):
+    if env_name not in VALID_ENVIRONMENTS or not isinstance(api_key, str) or not api_key.startswith("em_"):
         raise SystemExit("app-publish: LASTDB_PUBLISH_KEY has invalid environment or API key")
     return env_name, api_key, scoped_app if isinstance(scoped_app, str) else None
 
@@ -147,8 +204,8 @@ def require_check_success(repo: str, head_sha: str, check_name: str) -> None:
         )
 
 
-def fetch_owned_interfaces(env_name: str, app_id: str, api_key: str) -> list[dict]:
-    url = f"{REGISTRY_API_URLS[env_name]}/v1/apps/{app_id}"
+def fetch_owned_interfaces(registry_api_url: str, app_id: str, api_key: str) -> list[dict]:
+    url = f"{registry_api_url}/v1/apps/{app_id}"
     req = urllib.request.Request(
         url,
         headers={
@@ -202,9 +259,10 @@ def mode_check() -> None:
         raise SystemExit(
             f"app-publish: LASTDB_PUBLISH_KEY is scoped to '{scoped_app}', not '{app_id}'"
         )
+    registry_api_url = resolve_registry_api_url(env_name)
 
     if parse_bool("SKIP_IF_UNCHANGED", True):
-        interfaces = fetch_owned_interfaces(env_name, app_id, api_key)
+        interfaces = fetch_owned_interfaces(registry_api_url, app_id, api_key)
         matching = [
             row for row in interfaces
             if row.get("channel") == channel and row.get("status") == "listed"
@@ -245,6 +303,8 @@ def mode_publish() -> None:
     head_sha = git_output("rev-parse", "HEAD")
     raw_token = os.environ.get("LASTDB_PUBLISH_KEY", "")
     env_name, _, _ = decode_publish_key(raw_token)
+    registry_api_url = resolve_registry_api_url(env_name)
+    raw_dev_json = _dev_environments_raw() if env_name == "dev" else ""
     lastdb_bin = os.environ.get("LASTDB_BIN", "lastdb")
     lastdb_tag = os.environ.get("LASTDB_TAG", "unknown")
 
@@ -259,6 +319,14 @@ def mode_publish() -> None:
         env = {k: v for k, v in os.environ.items() if k not in STRIP_ENV_KEYS}
         env["LASTDB_PUBLISH_KEY"] = raw_token
         env["LASTDB_APPS_ROOT"] = str(apps_root)
+        if env_name == "dev":
+            if raw_dev_json and not env.get("LASTDB_DEV_ENVIRONMENTS_JSON", "").strip():
+                env["LASTDB_DEV_ENVIRONMENTS_JSON"] = raw_dev_json
+            if (
+                os.environ.get("LASTDB_REGISTRY_API_URL", "").strip()
+                and not env.get("LASTDB_APP_REGISTRY_URL", "").strip()
+            ):
+                env["LASTDB_APP_REGISTRY_URL"] = registry_api_url
         proc = subprocess.run(
             [
                 lastdb_bin,

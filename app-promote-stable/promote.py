@@ -18,13 +18,12 @@ import urllib.error
 import urllib.request
 
 REGISTRY_API_URLS = {
-    "dev": "https://kn2b53tt1c.execute-api.us-east-1.amazonaws.com",
     "prod": "https://t37yopm41e.execute-api.us-east-1.amazonaws.com",
 }
 PUBLIC_INDEX_URLS = {
-    "dev": "https://lastdb-app-registry-dev-152335099025.s3.us-east-1.amazonaws.com/v1/lists",
     "prod": "https://lastdb-app-registry-prod-152335099025.s3.us-east-1.amazonaws.com/v1/lists",
 }
+VALID_ENVIRONMENTS = ("dev", "prod")
 PUBLISH_KEY_PREFIX = "lastdb_pub_v1_"
 PRIVATE_PREFIX_RE = re.compile(r"/private/[0-9a-f]{32}", re.IGNORECASE)
 APP_ID_RE = re.compile(r"^[a-z0-9-]{1,40}$")
@@ -54,6 +53,7 @@ STRIP_ENV_KEYS = (
     "EDGEVECTOR_SOURCE_TOKEN",
     "EDGEVECTOR_APP_ID",
     "EDGEVECTOR_APP_PRIVATE_KEY",
+    "INPUT_DEV_ENVIRONMENTS_JSON",
 )
 
 
@@ -303,6 +303,73 @@ def manifest_rel_path() -> str:
         raise SystemExit("app-promote-stable: manifest path must be inside the repository") from None
 
 
+def _validate_https_url(url: str, source: str) -> str:
+    trimmed = url.strip().rstrip("/")
+    if not trimmed.startswith("https://") or len(trimmed) <= len("https://"):
+        raise SystemExit(f"app-promote-stable: {source} must be an https:// URL")
+    return trimmed
+
+
+def _dev_environments_raw() -> str:
+    return (
+        os.environ.get("LASTDB_DEV_ENVIRONMENTS_JSON")
+        or os.environ.get("INPUT_DEV_ENVIRONMENTS_JSON")
+        or ""
+    ).strip()
+
+
+def resolve_dev_url(field_name: str, override_env: str) -> str:
+    override = os.environ.get(override_env, "").strip()
+    if override:
+        return _validate_https_url(override, override_env)
+    raw_json = _dev_environments_raw()
+    if not raw_json:
+        raise SystemExit(
+            f"app-promote-stable: dev {field_name} is not configured; set LASTDB_DEV_ENVIRONMENTS_JSON or {override_env}"
+        )
+    try:
+        payload = json.loads(raw_json)
+    except ValueError:
+        raise SystemExit(
+            "app-promote-stable: LASTDB_DEV_ENVIRONMENTS_JSON is not valid JSON"
+        ) from None
+    if not isinstance(payload, dict):
+        raise SystemExit(
+            "app-promote-stable: LASTDB_DEV_ENVIRONMENTS_JSON must be a JSON object"
+        )
+    if "environments" in payload:
+        envs = payload.get("environments")
+        entry = envs.get("dev") if isinstance(envs, dict) else None
+    else:
+        entry = payload
+    if not isinstance(entry, dict):
+        raise SystemExit(
+            f"app-promote-stable: LASTDB_DEV_ENVIRONMENTS_JSON is missing dev entry for {field_name}"
+        )
+    value = entry.get(field_name)
+    if not isinstance(value, str) or not value.strip():
+        raise SystemExit(
+            f"app-promote-stable: LASTDB_DEV_ENVIRONMENTS_JSON is missing non-empty dev {field_name}"
+        )
+    return _validate_https_url(value, f"LASTDB_DEV_ENVIRONMENTS_JSON dev {field_name}")
+
+
+def resolve_registry_api_url(env_name: str) -> str:
+    if env_name == "prod":
+        return REGISTRY_API_URLS["prod"]
+    if env_name == "dev":
+        return resolve_dev_url("registry_api", "LASTDB_REGISTRY_API_URL")
+    raise SystemExit(f"app-promote-stable: unsupported environment '{env_name}'")
+
+
+def resolve_registry_index_url(env_name: str) -> str:
+    if env_name == "prod":
+        return PUBLIC_INDEX_URLS["prod"]
+    if env_name == "dev":
+        return resolve_dev_url("registry_index", "LASTDB_REGISTRY_INDEX_URL")
+    raise SystemExit(f"app-promote-stable: unsupported environment '{env_name}'")
+
+
 def decode_publish_key(raw: str) -> tuple[str, str, str | None]:
     trimmed = raw.strip()
     if not trimmed:
@@ -320,7 +387,7 @@ def decode_publish_key(raw: str) -> tuple[str, str, str | None]:
     env_name = payload.get("env")
     api_key = payload.get("api_key", "")
     scoped_app = payload.get("app_id")
-    if env_name not in REGISTRY_API_URLS or not isinstance(api_key, str) or not api_key.startswith("em_"):
+    if env_name not in VALID_ENVIRONMENTS or not isinstance(api_key, str) or not api_key.startswith("em_"):
         raise SystemExit("app-promote-stable: LASTDB_PUBLISH_KEY has invalid environment or API key")
     return env_name, api_key, scoped_app if isinstance(scoped_app, str) else None
 
@@ -360,8 +427,8 @@ def require_check_success(repo: str, head_sha: str, check_name: str) -> None:
     )
 
 
-def fetch_owned_interfaces(env_name: str, app_id: str, api_key: str) -> list[dict]:
-    url = f"{REGISTRY_API_URLS[env_name]}/v1/apps/{app_id}"
+def fetch_owned_interfaces(registry_api_url: str, app_id: str, api_key: str) -> list[dict]:
+    url = f"{registry_api_url}/v1/apps/{app_id}"
     req = urllib.request.Request(
         url,
         headers={
@@ -387,7 +454,7 @@ def fetch_owned_interfaces(env_name: str, app_id: str, api_key: str) -> list[dic
 
 
 def fetch_public_stable_versions(env_name: str) -> dict[str, list[str]]:
-    url = f"{PUBLIC_INDEX_URLS[env_name]}/stable/api/1/releases.signed.json"
+    url = f"{resolve_registry_index_url(env_name)}/stable/api/1/releases.signed.json"
     req = urllib.request.Request(
         url,
         headers={"User-Agent": "edgevector-app-promote-stable"},
@@ -477,8 +544,9 @@ def mode_check() -> None:
         raise SystemExit(
             f"app-promote-stable: LASTDB_PUBLISH_KEY is scoped to '{scoped_app}', not '{app_id}'"
         )
+    registry_api_url = resolve_registry_api_url(env_name)
 
-    interfaces = fetch_owned_interfaces(env_name, app_id, api_key)
+    interfaces = fetch_owned_interfaces(registry_api_url, app_id, api_key)
     if parse_bool("SKIP_IF_UNCHANGED", True):
         same_stable = next(
             (
@@ -535,12 +603,16 @@ def mode_check() -> None:
         )
 
     target_manifest_text = git_output("show", f"{target_sha}:{rel}")
-    t_app_id, t_version, _, t_deps = load_manifest_data(target_manifest_text, f"{target_sha[:12]}:{rel}")
+    t_app_id, t_version, t_audience, t_deps = load_manifest_data(
+        target_manifest_text, f"{target_sha[:12]}:{rel}"
+    )
     if t_app_id != app_id or t_version != version:
         raise SystemExit(
             f"app-promote-stable: manifest at {target_sha[:12]} ({t_app_id} {t_version}) "
             f"does not match HEAD ({app_id} {version})"
         )
+    if env_name == "dev" and t_audience != "private":
+        resolve_registry_index_url(env_name)
 
     verify_stable_dependencies(env_name, app_id, version, t_deps)
     set_output("target_sha", target_sha)
@@ -570,8 +642,11 @@ def _strip_source_token_from_gh_env(env: dict[str, str], disallowed: set[str]) -
         env["GH_TOKEN"] = repo_token
 
 
-def clean_qual_env(lastdb_bin: str) -> dict[str, str]:
+def clean_qual_env(lastdb_bin: str, env_name: str) -> dict[str, str]:
+    raw_dev_json = _dev_environments_raw() if env_name == "dev" else ""
     env = {k: v for k, v in os.environ.items() if k not in STRIP_ENV_KEYS}
+    if env_name == "dev" and raw_dev_json and not env.get("LASTDB_DEV_ENVIRONMENTS_JSON", "").strip():
+        env["LASTDB_DEV_ENVIRONMENTS_JSON"] = raw_dev_json
     explicit_source = os.environ.get("EDGEVECTOR_SOURCE_TOKEN", "").strip()
     if explicit_source:
         _strip_source_token_from_gh_env(env, {explicit_source})
@@ -631,7 +706,14 @@ def resolve_rust_sysroot_bin(env: dict[str, str]) -> str | None:
 
 
 def qualify_public(lastdb_bin: str, env_name: str, app_id: str, target_sha: str) -> str:
-    env = clean_qual_env(lastdb_bin)
+    registry_index_url = resolve_registry_index_url(env_name)
+    env = clean_qual_env(lastdb_bin, env_name)
+    if (
+        env_name == "dev"
+        and os.environ.get("LASTDB_REGISTRY_INDEX_URL", "").strip()
+        and not env.get("LASTDB_REGISTRY_INDEX", "").strip()
+    ):
+        env["LASTDB_REGISTRY_INDEX"] = registry_index_url
     # Keep Unix socket paths well under macOS 104-byte sun_path limit.
     session_dir = Path(tempfile.mkdtemp(prefix="ldb-q-", dir="/tmp")).resolve()
     os.chmod(session_dir, 0o700)
@@ -781,8 +863,8 @@ def qualify_public(lastdb_bin: str, env_name: str, app_id: str, target_sha: str)
         shutil.rmtree(session_dir, ignore_errors=True)
 
 
-def qualify_private(lastdb_bin: str, worktree: Path, app_id: str) -> None:
-    env = clean_qual_env(lastdb_bin)
+def qualify_private(lastdb_bin: str, worktree: Path, app_id: str, env_name: str) -> None:
+    env = clean_qual_env(lastdb_bin, env_name)
     scratch_parent = os.environ.get("RUNNER_TEMP") or "/tmp"
     copy_dir = Path(tempfile.mkdtemp(prefix="ldb-qual-priv-", dir=scratch_parent)).resolve()
     target = copy_dir / "checkout"
@@ -837,6 +919,7 @@ def mode_promote() -> None:
     hb_version = os.environ.get("HOMEBREW_LASTDB_VERSION", "unknown").strip() or "unknown"
     raw_token = os.environ.get("LASTDB_PUBLISH_KEY", "")
     env_name, _, scoped_app = decode_publish_key(raw_token)
+    registry_api_url = resolve_registry_api_url(env_name)
 
     ensure_canonical_origin()
     scratch_parent = os.environ.get("RUNNER_TEMP") or "/tmp"
@@ -864,7 +947,7 @@ def mode_promote() -> None:
             )
 
         if audience == "private":
-            qualify_private(lastdb_bin, wt, app_id)
+            qualify_private(lastdb_bin, wt, app_id, env_name)
             qual_note = f"`lastdb dev check` on Homebrew stable `{hb_version}`"
         else:
             daemon_build = qualify_public(lastdb_bin, env_name, app_id, target_sha)
@@ -873,9 +956,15 @@ def mode_promote() -> None:
                 f"on Homebrew stable `{daemon_build}`"
             )
 
-        pub_env = clean_qual_env(lastdb_bin)
+        pub_env = clean_qual_env(lastdb_bin, env_name)
         pub_env["LASTDB_PUBLISH_KEY"] = raw_token
         pub_env["LASTDB_APPS_ROOT"] = str(apps_root)
+        if (
+            env_name == "dev"
+            and os.environ.get("LASTDB_REGISTRY_API_URL", "").strip()
+            and not pub_env.get("LASTDB_APP_REGISTRY_URL", "").strip()
+        ):
+            pub_env["LASTDB_APP_REGISTRY_URL"] = registry_api_url
         proc = subprocess.run(
             [
                 lastdb_bin,

@@ -28,6 +28,10 @@ inputs:
     description: "Token for downloading EdgeVector/lastdb nightlies and reading commit/check status."
     required: false
     default: ${{ github.token }}
+  dev-environments-json:
+    description: "Optional JSON payload defining DEV registry endpoints (LASTDB_DEV_ENVIRONMENTS_JSON); required when publish-key targets dev unless already set in env."
+    required: false
+    default: ""
 outputs:
   published:
     description: "true when a registry publish succeeded, false when skipped."
@@ -58,6 +62,7 @@ runs:
         REQUIRE_MAIN_TIP: ${{ inputs.require-main-tip }}
         REQUIRE_CHECK_NAME: ${{ inputs.require-check-name }}
         GH_TOKEN: ${{ inputs.github-token }}
+        INPUT_DEV_ENVIRONMENTS_JSON: ${{ inputs.dev-environments-json }}
       run: python3 "$GITHUB_ACTION_PATH/publish.py" --mode check
 
     - name: Download and verify latest LastDB CLI (no daemon)
@@ -80,4 +85,5 @@ runs:
         LASTDB_PUBLISH_KEY: ${{ inputs.publish-key }}
         PUBLISH_CHANNEL: ${{ inputs.channel }}
         PUBLISH_MANIFEST: ${{ inputs.manifest }}
+        INPUT_DEV_ENVIRONMENTS_JSON: ${{ inputs.dev-environments-json }}
       run: python3 "$GITHUB_ACTION_PATH/publish.py" --mode publish
