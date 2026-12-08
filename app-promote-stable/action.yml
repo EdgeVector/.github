@@ -21,7 +21,7 @@ inputs:
     required: false
     default: ""
   github-token:
-    description: "Token for GitHub REST API checks (require-main-tip, require-check-name); defaults to github.token. Also used as last-resort source clone fallback only when source-token and source-app-* are unset."
+    description: "Token for GitHub GraphQL API checks (require-main-tip fallback, require-check-name); defaults to github.token. Also used as last-resort source clone fallback only when source-token and source-app-* are unset."
     required: false
     default: ${{ github.token }}
   source-token:
