@@ -1,5 +1,5 @@
 name: Generated evidence policy
-description: Keep raw operational output out of pull requests.
+description: Keep raw operational output, secrets, and public-boundary leaks out of pull requests.
 inputs:
   base:
     description: Base commit for the pull request or merge group.
@@ -17,3 +17,19 @@ runs:
         EVIDENCE_BASE: ${{ inputs.base }}
         EVIDENCE_HEAD: ${{ inputs.head }}
       run: python3 "$GITHUB_ACTION_PATH/check.py" --base "$EVIDENCE_BASE" --head "$EVIDENCE_HEAD"
+    - name: Scan public repository for high-confidence secrets
+      if: ${{ github.event.repository.private == false }}
+      shell: bash
+      run: python3 "$GITHUB_ACTION_PATH/../secret-scan/check.py"
+    - name: Check public repository boundary and workflow supply chain
+      if: ${{ github.event.repository.private == false }}
+      shell: bash
+      env:
+        BOUNDARY_BASE: ${{ inputs.base }}
+        BOUNDARY_HEAD: ${{ inputs.head }}
+        REPO_PRIVATE: ${{ github.event.repository.private }}
+      run: |
+        python3 "$GITHUB_ACTION_PATH/../public-boundary/check.py" \
+          --base "$BOUNDARY_BASE" \
+          --head "$BOUNDARY_HEAD" \
+          --private "${REPO_PRIVATE:-false}"
