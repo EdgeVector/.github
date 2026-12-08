@@ -1,0 +1,25 @@
+name: Public boundary policy
+description: Enforce open/closed-source boundary and workflow supply-chain rules on public repositories.
+inputs:
+  base:
+    description: Base commit for the pull request or merge group.
+    required: false
+    default: ""
+  head:
+    description: Candidate commit.
+    required: false
+    default: HEAD
+runs:
+  using: composite
+  steps:
+    - name: Check public repository boundary
+      shell: bash
+      env:
+        BOUNDARY_BASE: ${{ inputs.base }}
+        BOUNDARY_HEAD: ${{ inputs.head }}
+        REPO_PRIVATE: ${{ github.event.repository.private }}
+      run: |
+        python3 "$GITHUB_ACTION_PATH/check.py" \
+          --base "$BOUNDARY_BASE" \
+          --head "$BOUNDARY_HEAD" \
+          --private "${REPO_PRIVATE:-false}"
