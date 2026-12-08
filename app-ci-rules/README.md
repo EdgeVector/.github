@@ -20,7 +20,7 @@ Each finding is an annotation with the file and line, and a table in the job sum
 Call it from the repo's `ci-required` job, after checkout, pinned to a commit of this repo:
 
 ```yaml
-- uses: actions/checkout@v7
+- uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 - uses: EdgeVector/.github/app-ci-rules@<sha of EdgeVector/.github main>
 ```
 
