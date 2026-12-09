@@ -36,7 +36,7 @@ PRIVATE_OR_ARCHIVED_REPOS = frozenset({
     "last-stack", "lastdb-app-registry", "lastdb-core", "lastdb-disk", "lastdb-infra",
     "lastdb-nano", "lastdb-verifier", "lastdb-workspace", "lastgit", "laststore",
     "loom", "ops-terminal", "pack-v3-hs-20260905", "photos", "reconciler", "remote",
-    "routines", "runner-smoke", "schema-infra", "search", "shipyard", "social",
+    "routines", "runner-smoke", "schema-infra", "search", "social",
     "state-machine", "state-machine-app", "test-permission-check-delete-me",
 })
 
