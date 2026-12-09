@@ -66,7 +66,7 @@ DEV_ENDPOINT_RE = re.compile(
 USER_PATH_RE = re.compile(
     r"/Users/(?!Shared\b|runner\b|you\b|alice\b|bob\b|example\b|username\b|user\b)[A-Za-z0-9._-]{3,}"
 )
-GH_URL_RE = re.compile(r"https://github\.com/EdgeVector/([A-Za-z0-9_.-]+)")
+GH_URL_RE = re.compile(r"https://(?:github\.com|api\.github\.com/repos)/EdgeVector/([A-Za-z0-9_.-]+)")
 EDGEVECTOR_REF_RE = re.compile(r"\bEdgeVector/([A-Za-z0-9_.-]+)")
 SIBLING_PATH_RE = re.compile(rf"lastdb-apps/(?:{SIBLING_APP_IDS})/")
 
