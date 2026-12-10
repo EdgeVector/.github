@@ -186,7 +186,7 @@ def decode_publish_key(raw: str, caller: str) -> tuple[str, str, str | None]:
     env_name = payload.get("env")
     api_key = payload.get("api_key", "")
     scoped_app = payload.get("app_id")
-    if env_name not in VALID_ENVIRONMENTS or not isinstance(api_key, str) or not api_key.startswith("em_"):
+    if env_name not in VALID_ENVIRONMENTS or not isinstance(api_key, str) or not api_key.startswith(("ldc_", "em_")):
         raise SystemExit(f"{caller}: LASTDB_PUBLISH_KEY has invalid environment or API key")
     return env_name, api_key, scoped_app if isinstance(scoped_app, str) else None
 
