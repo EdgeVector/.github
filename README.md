@@ -56,6 +56,19 @@ steps:
   - run: python3 scripts/ci-lastdb-node.py   # the app's own script
 ```
 
+- `EdgeVector/.github/app-dependency@<sha>` — fetch an app that the caller declares in `lastdb-app.json` `dependencies` from the App Registry, the way an app CI job uses another app (never a checkout of the other app's repository). It reads the public PROD signed release list (`<index>/<channel>/api/<api_version>/releases.signed.json`), verifies its Ed25519 signature with the pinned registry list key, picks the newest `listed` release that satisfies the range, checks the tarball's size and SHA-256 against the signed list, and extracts it into `path`. Inputs: `app-id`, `path`, `version-range` (default: the range in the caller's manifest, `manifest: lastdb-app.json`), `channel` (`stable` by default, or `next`), `api-version` (`1`). Outputs: `version`, `sha` (the release's source commit), `sha256`, `range`, `path`, `source`; the job summary records them. Runs on any runner with `python3` and OpenSSL 3 (or Python `cryptography`).
+
+```yaml
+steps:
+  - uses: actions/checkout@<sha>
+  - id: people
+    uses: EdgeVector/.github/app-dependency@<sha>
+    with:
+      app-id: people          # range from lastdb-app.json dependencies
+      path: people-source
+  - run: python3 ci/recipe.py --people people-source --people-sha "${{ steps.people.outputs.sha }}"
+```
+
 - `EdgeVector/.github/lastdb-cloud@<sha>` — the LastDB Cloud harness for an app's CI (2026-12-11: the layer below ships the harness for the layer above, so an app proves its sharing in its own repository and LastDB Cloud does not run app code). It fetches the released LastDB like `lastdb-node` (`start: "false"`, so use one or the other in a job) and gives the job a relay. `target: local` (the default) starts `lastdb dev-relay`, the relay of the released CLI that `lastdb dev up` runs, on `127.0.0.1` with a fresh store: no account, no secret, nothing built from source. It exports `LASTDB_RELAY_URL`, `LASTDB_RELAY_PID` and `LASTDB_RELAY_STORE`; the job starts its own nodes with that `LASTDB_RELAY_URL`, and the publisher's node also sets `LASTDB_DEV_LOCAL_RELAY=1`, as `lastdb dev up` does for its owner. `target: dev` is opt-in, refuses `pull_request` events and takes `dev-environments-json: ${{ secrets.LASTDB_DEV_ENVIRONMENTS_JSON }}`: it masks the profile and exports it, and each node enrolls a fresh LastDB Cloud DEV account with `lastdb --data-dir <home> cloud connect --dev --json`. An app cannot delete a DEV account: LastDB Cloud's DEV sweep removes a relay database after 14 days without an append, and the account rows stay. The DEV relay is shared, so put live runs in a concurrency group. An app's live DEV check warns and does not block publication. `lastdb-cloud-proof.yml` proves the action on every change: a released node writes a record and syncs it through the local relay, on stable (the gate) and the nightly (a warning).
 
 ```yaml
