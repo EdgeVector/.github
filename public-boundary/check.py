@@ -30,7 +30,7 @@ PRODUCT_PREFIXES = ("src/", "crates/", "lib/", "bin/")
 PRIVATE_OR_ARCHIVED_REPOS = frozenset({
     "Keepside_Desktop", "autoresearch-docstore", "canonical-samples", "code-atlas",
     "coderings", "configurations", "dashboard-hub", "demo-repository", "discovery",
-    "dogfood-graph", "edgevector-website", "edgevectorlabs-website", "exemem-infra",
+    "dogfood-graph", "edgevector-website", "edgevectorlabs-website",
     "factory-graph", "fkanban", "fold", "fold_db", "fold_db_node", "fold_db_website",
     "fold_dev_node", "gbrain-brain", "homebrew-folddb", "host-ops", "kanban-factory",
     "last-stack", "lastdb-app-registry", "lastdb-core", "lastdb-disk", "lastdb-infra",
@@ -56,7 +56,6 @@ DEV_ENDPOINT_RE = re.compile(
     "|".join([
         "kn2b" + "53tt1c",
         r"dev\.cloud\." + r"lastdb\.com",
-        r"dev\." + r"exemem\.com",
         "lastdb-app-registry-" + "dev-",
         r"https?://(?:www\.)?" + "the" + r"lastdb\.com\b",
         r"https?://(?:www\.)?" + "lastdb" + r"\.io\b",
