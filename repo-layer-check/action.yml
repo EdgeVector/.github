@@ -1,0 +1,14 @@
+name: Repository layer check
+description: Report, as warnings, where a repository's CI checks out or names an EdgeVector repository that is not below it.
+inputs:
+  fail-on-findings:
+    description: "true makes the job fail when the check finds something. The default reports warnings only."
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Check that CI points down the layers
+      shell: bash
+      env:
+        REPO_LAYER_CHECK_FAIL: ${{ inputs.fail-on-findings }}
+      run: python3 "$GITHUB_ACTION_PATH/check.py"

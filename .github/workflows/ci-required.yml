@@ -35,3 +35,5 @@ jobs:
         run: |
           git ls-files -z '*.yml' '*.yaml' | xargs -0 -r ruby -ryaml -e \
             'ARGV.each { |path| YAML.load_file(path, aliases: true) }'
+      - name: Check that CI points down the layers
+        uses: ./repo-layer-check

@@ -16,6 +16,32 @@ Callers pin these composite actions by full 40-character commit SHA so repositor
 - `EdgeVector/.github/layer-check@<sha>` — enforce intra-crate Rust module layer order declared in `<crate>/layers.toml`.
 - `EdgeVector/.github/install-ripgrep@<sha>` — install SHA-256-verified `ripgrep` 14.1.0 onto `$GITHUB_PATH` when absent.
 
+## CI points down the layers
+
+**Rule (Tom, 2026-12-11).** CI checks point down only. A repository's CI installs released versions of the repositories it builds on; it never checks out, clones, runs or names a repository above it. A lower layer protects the layers above it with its own contract and a sample consumer it writes itself (as LastDB's app contract does), never by running theirs. An app never checks out another app: it installs that app's App Registry release, as declared in `lastdb-app.json` `dependencies`.
+
+Layers, bottom up: this library; the LastDB core; LastDB Cloud and distribution (packaging, the App Registry, the website); apps and developer tools. Repositories outside the product stack (host tooling, marketing sites) say so and are not scanned.
+
+Each repository states its own place in `.ci-layer.toml` at its root. There is no central map, so a public repository never has to name a private one:
+
+```toml
+layer = "app"                                # library | core | cloud | distribution | app | tool | outside
+depends_on = ["lastdb"]                      # EdgeVector repositories below this one that CI may use
+publishes_to = []                            # repositories this one's release writes its own build to (e.g. a Homebrew tap)
+```
+
+- `EdgeVector/.github/repo-layer-check@<sha>` — report, as warnings, every `EdgeVector/<repo>` that a CI file (`.github/`, `scripts/`, `ci/`, `.ci/`, `.gitmodules`) checks out (`L1-checkout`) or names (`L1-name`) when it is not this repository, this library, or listed in `depends_on` / `publishes_to`; and a missing or invalid `.ci-layer.toml` (`L0-config`). Exception: `repo-layer-check-ok: <reason>` in a comment on the line or the line above. `fail-on-findings: "true"` turns the warnings into a failure; that switch comes once the findings are moved.
+
+```yaml
+steps:
+  - uses: actions/checkout@<sha>
+    with:
+      persist-credentials: false
+  - uses: EdgeVector/.github/repo-layer-check@<sha>
+```
+
+The check reads names, so it cannot see a job that probes a live environment without naming a repository; live checks belong to the layer that deploys that environment.
+
 ## Shared app CI on a real LastDB node
 
 - `EdgeVector/.github/app-publish@<sha>` — publish a LastDB app from CI with a delegated `LASTDB_PUBLISH_KEY` secret (no running `lastdbd`, no root identity key). Checks `main`-tip currency, optional required check-run status, and target-channel version status before fetching the verified nightly CLI via `lastdb-node` (`start: "false"`). Apple silicon macOS runners only (`runs-on: macos-15`).
