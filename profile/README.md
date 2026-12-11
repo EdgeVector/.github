@@ -17,6 +17,9 @@ encrypted before it leaves the device.
   CLI and daemon, the app API and the SDKs.
 - [**homebrew-lastdb**](https://github.com/EdgeVector/homebrew-lastdb): install
   with `brew install edgevector/lastdb/lastdb`.
+- **The [App Registry](https://lastdb.com/apps)**: the signed catalog every app
+  installs and upgrades from. `lastdb app install`, `lastdb app publish` and
+  `lastdb app search` use it, and it resolves each app's dependencies.
 
 ## Apps on LastDB
 
