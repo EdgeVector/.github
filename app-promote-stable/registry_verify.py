@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import urllib.error
@@ -73,7 +74,37 @@ def _verify_ed25519_signature(pub_raw: bytes, message: bytes, sig_bytes: bytes) 
         raise SystemExit(f"{CALLER}: releases.signed.json Ed25519 signature verification failed") from None
 
 
+# macOS ships LibreSSL as /usr/bin/openssl, which has no `pkeyutl -rawin` and so cannot
+# verify Ed25519. Prefer an OpenSSL 3 binary: an explicit OPENSSL, then Homebrew's
+# openssl@3, then whatever `openssl` is on PATH.
+OPENSSL_CANDIDATES = (
+    "/opt/homebrew/opt/openssl@3/bin/openssl",
+    "/usr/local/opt/openssl@3/bin/openssl",
+)
+
+
+def _openssl_binary() -> str:
+    candidates = [os.environ.get("OPENSSL", ""), *OPENSSL_CANDIDATES, shutil.which("openssl") or ""]
+    tried: list[str] = []
+    for candidate in candidates:
+        if not candidate or not os.access(candidate, os.X_OK):
+            continue
+        try:
+            version = subprocess.run([candidate, "version"], stdin=subprocess.DEVNULL, capture_output=True,
+                                     text=True, timeout=15).stdout.strip()
+        except OSError:
+            continue
+        tried.append(f"{candidate} ({version or 'no version'})")
+        if version.startswith("OpenSSL ") and not version.startswith(("OpenSSL 0.", "OpenSSL 1.")):
+            return candidate
+    found = "; ".join(tried) or "none"
+    raise SystemExit(
+        f"{CALLER}: Ed25519 verification needs Python `cryptography` or OpenSSL 3 (set OPENSSL); found: {found}"
+    )
+
+
 def _verify_ed25519_openssl(pub_raw: bytes, message: bytes, sig_bytes: bytes) -> None:
+    openssl = _openssl_binary()
     spki_b64 = base64.b64encode(ED25519_SPKI_PREFIX + pub_raw).decode("ascii")
     pub_pem = f"-----BEGIN PUBLIC KEY-----\n{spki_b64}\n-----END PUBLIC KEY-----\n"
     with tempfile.TemporaryDirectory(prefix="ldb-sig-") as tmp_dir:
@@ -87,7 +118,7 @@ def _verify_ed25519_openssl(pub_raw: bytes, message: bytes, sig_bytes: bytes) ->
         try:
             proc = subprocess.run(
                 [
-                    "openssl", "pkeyutl", "-verify", "-rawin", "-pubin",
+                    openssl, "pkeyutl", "-verify", "-rawin", "-pubin",
                     "-inkey", str(pub_path),
                     "-in", str(msg_path),
                     "-sigfile", str(sig_path),
@@ -100,7 +131,10 @@ def _verify_ed25519_openssl(pub_raw: bytes, message: bytes, sig_bytes: bytes) ->
         except OSError as exc:
             raise SystemExit(f"{CALLER}: failed to invoke openssl for signature verification: {exc}") from None
         if proc.returncode != 0:
-            raise SystemExit(f"{CALLER}: releases.signed.json Ed25519 signature verification failed")
+            detail = " ".join((proc.stdout + proc.stderr).split())[:300]
+            raise SystemExit(
+                f"{CALLER}: releases.signed.json Ed25519 signature verification failed ({openssl}: {detail})"
+            )
 
 
 def verify_signed_bundle(bundle: object, env_name: str, shared, channel: str = "stable") -> dict:
