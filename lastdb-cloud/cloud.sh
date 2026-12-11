@@ -10,7 +10,7 @@
 #          relay data expire on the relay's own retention. The DEV relay is shared, so a
 #          caller serializes its live runs (a concurrency group).
 #
-# Rule (2026-12-11, decision-2026-12-11-ci-checks-point-down-layer-hierarchy): the
+# Rule (since 2026-12-11): the
 # layer below ships the harness for the layer above. An app proves its sharing here, in its
 # own repository; LastDB Cloud does not run app code.
 set -euo pipefail
