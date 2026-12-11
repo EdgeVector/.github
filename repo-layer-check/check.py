@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Report where a repository's CI reaches up the layer hierarchy. Warnings only by default.
 
-The rule (2026-12-11, decision-2026-12-11-ci-checks-point-down-layer-hierarchy):
+The rule (since 2026-12-11):
 CI checks point down only. A repository's CI may install released versions of the
 repositories it builds on. It never checks out, clones, runs or names a repository
 above it, and an app never checks out another app (it installs the other app's
@@ -9,7 +9,7 @@ App Registry release instead).
 
 Each repository states its own place in `.ci-layer.toml` at its root:
 
-    layer = "cloud"            # core | cloud | distribution | app | tool | library | outside
+    layer = "cloud"            # library | core | cloud | registry | distribution | app | tool | outside
     depends_on = ["lastdb"]    # the EdgeVector repositories below this one that CI may use
     publishes_to = []          # repositories this one's release writes its own artifacts to
 
@@ -48,7 +48,7 @@ except ModuleNotFoundError:  # Python < 3.11
     tomllib = None
 
 CONFIG = ".ci-layer.toml"
-LAYERS = ("library", "core", "cloud", "distribution", "app", "tool", "outside")
+LAYERS = ("library", "core", "cloud", "registry", "distribution", "app", "tool", "outside")
 MAX_BYTES = 1_000_000
 CI_PREFIXES = (".github/", "scripts/", "ci/", ".ci/")
 CI_FILES = (".gitmodules",)
