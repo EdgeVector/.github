@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Report where a repository's CI reaches up the layer hierarchy. Warnings only by default.
 
-The rule (Tom, 2026-12-11, decision-2026-12-11-ci-checks-point-down-layer-hierarchy):
+The rule (2026-12-11, decision-2026-12-11-ci-checks-point-down-layer-hierarchy):
 CI checks point down only. A repository's CI may install released versions of the
 repositories it builds on. It never checks out, clones, runs or names a repository
 above it, and an app never checks out another app (it installs the other app's

@@ -1,0 +1,70 @@
+name: LastDB Cloud for app CI
+description: Give an app's CI job a released LastDB and a relay to share through, a local relay on loopback by default or, opted in, the LastDB Cloud DEV relay (Apple silicon only, run on macos-15).
+inputs:
+  channel:
+    description: "stable (the default) is the newest stable release, the one Homebrew installs: an app's CI gates on it. nightly is the newest nightly: run it in a second job that does not block (continue-on-error)."
+    default: stable
+  target:
+    description: "local (the default) starts a relay on 127.0.0.1 with no account and no secret. dev routes the job's nodes to LastDB Cloud DEV: each node enrolls a fresh DEV account with `lastdb cloud connect --dev`. dev refuses pull_request events."
+    default: local
+  dev-environments-json:
+    description: "For target dev only: the private DEV profile (pass secrets.LASTDB_DEV_ENVIRONMENTS_JSON). Masked and exported as LASTDB_DEV_ENVIRONMENTS_JSON."
+    default: ""
+  github-token:
+    description: Token that reads the LastDB releases.
+    default: ${{ github.token }}
+outputs:
+  target:
+    description: local or dev.
+    value: ${{ steps.cloud.outputs.target }}
+  relay-url:
+    description: The local relay origin (http://127.0.0.1:<port>), also exported as LASTDB_RELAY_URL. Empty for dev.
+    value: ${{ steps.cloud.outputs.relay-url }}
+  relay-pid:
+    description: Process id of the local relay, also exported as LASTDB_RELAY_PID. Empty for dev.
+    value: ${{ steps.cloud.outputs.relay-pid }}
+  relay-store:
+    description: The local relay's data folder, also exported as LASTDB_RELAY_STORE. Empty for dev.
+    value: ${{ steps.cloud.outputs.relay-store }}
+  bin:
+    description: Directory that holds the verified lastdb and lastdbd programs (also on PATH).
+    value: ${{ steps.lastdb.outputs.bin }}
+  lastdb:
+    description: Path of the verified lastdb program.
+    value: ${{ steps.lastdb.outputs.lastdb }}
+  lastdbd:
+    description: Path of the verified lastdbd program.
+    value: ${{ steps.lastdb.outputs.lastdbd }}
+  channel:
+    description: The channel the programs came from, stable or nightly.
+    value: ${{ steps.lastdb.outputs.channel }}
+  version:
+    description: Version string in the release manifest.
+    value: ${{ steps.lastdb.outputs.version }}
+  tag:
+    description: The release tag.
+    value: ${{ steps.lastdb.outputs.tag }}
+  revision:
+    description: LastDB source commit of the release.
+    value: ${{ steps.lastdb.outputs.revision }}
+runs:
+  using: composite
+  steps:
+    - name: Fetch and verify the released LastDB
+      id: lastdb
+      uses: EdgeVector/.github/lastdb-node@720601b2043114e367c4174a13c51c92017d49b5
+      with:
+        channel: ${{ inputs.channel }}
+        github-token: ${{ inputs.github-token }}
+        start: "false"
+    - name: Set up the relay
+      id: cloud
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        DEV_ENVIRONMENTS_JSON: ${{ inputs.dev-environments-json }}
+        EVENT_NAME: ${{ github.event_name }}
+        LASTDB_BIN: ${{ steps.lastdb.outputs.bin }}
+        LASTDB_VERSION: ${{ steps.lastdb.outputs.version }}
+        LASTDB_CHANNEL: ${{ steps.lastdb.outputs.channel }}
+      run: bash "$GITHUB_ACTION_PATH/cloud.sh"

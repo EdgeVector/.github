@@ -56,6 +56,20 @@ steps:
   - run: python3 scripts/ci-lastdb-node.py   # the app's own script
 ```
 
+- `EdgeVector/.github/lastdb-cloud@<sha>` — the LastDB Cloud harness for an app's CI (2026-12-11: the layer below ships the harness for the layer above, so an app proves its sharing in its own repository and LastDB Cloud does not run app code). It fetches the released LastDB like `lastdb-node` (`start: "false"`, so use one or the other in a job) and gives the job a relay. `target: local` (the default) starts `lastdb dev-relay`, the relay of the released CLI that `lastdb dev up` runs, on `127.0.0.1` with a fresh store: no account, no secret, nothing built from source. It exports `LASTDB_RELAY_URL`, `LASTDB_RELAY_PID` and `LASTDB_RELAY_STORE`; the job starts its own nodes with that `LASTDB_RELAY_URL`, and the publisher's node also sets `LASTDB_DEV_LOCAL_RELAY=1`, as `lastdb dev up` does for its owner. `target: dev` is opt-in, refuses `pull_request` events and takes `dev-environments-json: ${{ secrets.LASTDB_DEV_ENVIRONMENTS_JSON }}`: it masks the profile and exports it, and each node enrolls a fresh LastDB Cloud DEV account with `lastdb --data-dir <home> cloud connect --dev --json`. DEV has no account deletion: the accounts and their relay data expire on the relay's retention. The DEV relay is shared, so put live runs in a concurrency group. An app's live DEV check warns and does not block publication. `lastdb-cloud-proof.yml` proves the action on every change: a released node writes a record and syncs it through the local relay, on stable (the gate) and the nightly (a warning).
+
+```yaml
+jobs:
+  sharing:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@<sha>
+        with:
+          persist-credentials: false
+      - uses: EdgeVector/.github/lastdb-cloud@<sha>    # target: local
+      - run: python3 ci/sharing.py --relay-url "$LASTDB_RELAY_URL"   # the app's own recipe
+```
+
 **Which LastDB an app gates on (since 2026-12-07).** LastDB keeps the app contract and proves it on every build; an app proves itself on a released LastDB in its own repository. The required job of an app uses the default, `stable`. A second job runs the same commands with `channel: nightly` and `continue-on-error: true`: a nightly that breaks the app is a warning, and it does not block a merge of the app. An app does not build LastDB from source, and it needs no scheduled run for LastDB changes.
 
 ```yaml
