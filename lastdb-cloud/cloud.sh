@@ -6,8 +6,8 @@
 #          is built from source. The relay runs until the job ends.
 #   dev    LastDB Cloud DEV. No relay address: each node enrolls its own fresh DEV account
 #          with `lastdb --data-dir <home> cloud connect --dev --json`, and its saved
-#          credentials name the relay. DEV has no account deletion; the accounts and their
-#          relay data expire on the relay's own retention. The DEV relay is shared, so a
+#          credentials name the relay. An app cannot delete a DEV account: LastDB Cloud's DEV
+#          sweep removes a relay database after 14 idle days; the account rows stay. The DEV relay is shared, so a
 #          caller serializes its live runs (a concurrency group).
 #
 # Rule (since 2026-12-11): the
@@ -82,7 +82,7 @@ case "$TARGET" in
       printf '%s\n' "$delimiter"
     } >> "$GITHUB_ENV"
     out target dev; out relay-url ""; out relay-pid ""; out relay-store ""
-    say "LastDB Cloud for app CI: LastDB Cloud DEV for LastDB $LASTDB_CHANNEL \`$LASTDB_VERSION\`. Each node enrolls a fresh DEV account with \`lastdb cloud connect --dev\`; the accounts expire on the relay's retention."
+    say "LastDB Cloud for app CI: LastDB Cloud DEV for LastDB $LASTDB_CHANNEL \`$LASTDB_VERSION\`. Each node enrolls a fresh DEV account with \`lastdb cloud connect --dev\`; LastDB Cloud's DEV sweep removes idle relay databases after 14 days; the account rows stay."
     ;;
   *)
     echo "lastdb-cloud: target must be local or dev" >&2
