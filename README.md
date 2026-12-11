@@ -18,7 +18,7 @@ Callers pin these composite actions by full 40-character commit SHA so repositor
 
 ## CI points down the layers
 
-**Rule (Tom, 2026-12-11).** CI checks point down only. A repository's CI installs released versions of the repositories it builds on; it never checks out, clones, runs or names a repository above it. A lower layer protects the layers above it with its own contract and a sample consumer it writes itself (as LastDB's app contract does), never by running theirs. An app never checks out another app: it installs that app's App Registry release, as declared in `lastdb-app.json` `dependencies`.
+**Rule (since 2026-12-11).** CI checks point down only. A repository's CI installs released versions of the repositories it builds on; it never checks out, clones, runs or names a repository above it. A lower layer protects the layers above it with its own contract and a sample consumer it writes itself (as LastDB's app contract does), never by running theirs. An app never checks out another app: it installs that app's App Registry release, as declared in `lastdb-app.json` `dependencies`.
 
 Layers, bottom up: this library; the LastDB core; LastDB Cloud and distribution (packaging, the App Registry, the website); apps and developer tools. Repositories outside the product stack (host tooling, marketing sites) say so and are not scanned.
 
@@ -56,7 +56,7 @@ steps:
   - run: python3 scripts/ci-lastdb-node.py   # the app's own script
 ```
 
-**Which LastDB an app gates on (Tom, 2026-12-07).** LastDB keeps the app contract and proves it on every build; an app proves itself on a released LastDB in its own repository. The required job of an app uses the default, `stable`. A second job runs the same commands with `channel: nightly` and `continue-on-error: true`: a nightly that breaks the app is a warning, and it does not block a merge of the app. An app does not build LastDB from source, and it needs no scheduled run for LastDB changes.
+**Which LastDB an app gates on (since 2026-12-07).** LastDB keeps the app contract and proves it on every build; an app proves itself on a released LastDB in its own repository. The required job of an app uses the default, `stable`. A second job runs the same commands with `channel: nightly` and `continue-on-error: true`: a nightly that breaks the app is a warning, and it does not block a merge of the app. An app does not build LastDB from source, and it needs no scheduled run for LastDB changes.
 
 ```yaml
 jobs:
