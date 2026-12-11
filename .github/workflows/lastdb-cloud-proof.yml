@@ -1,0 +1,57 @@
+name: LastDB Cloud harness proof
+
+# Proves the lastdb-cloud action on the released LastDB: the action starts the local relay,
+# and a released node syncs one real record through it. Stable is the gate; the nightly warns.
+on:
+  pull_request:
+    paths:
+      - lastdb-cloud/**
+      - lastdb-node/**
+      - .github/workflows/lastdb-cloud-proof.yml
+  push:
+    branches: [main]
+    paths:
+      - lastdb-cloud/**
+      - lastdb-node/**
+      - .github/workflows/lastdb-cloud-proof.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    name: harness on LastDB ${{ matrix.channel }}
+    runs-on: macos-15
+    timeout-minutes: 15
+    continue-on-error: ${{ matrix.channel == 'nightly' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [stable, nightly]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up LastDB and a local relay
+        uses: ./lastdb-cloud
+        with:
+          channel: ${{ matrix.channel }}
+      - name: A released node syncs a record through the relay
+        run: bash lastdb-cloud/proof.sh
+      - name: The dev target refuses a pull request
+        if: github.event_name == 'pull_request'
+        env:
+          TARGET: dev
+          DEV_ENVIRONMENTS_JSON: '{"cloud_api": "https://example.invalid"}'
+          EVENT_NAME: pull_request
+          LASTDB_BIN: unused
+          LASTDB_VERSION: unused
+          LASTDB_CHANNEL: unused
+        run: |
+          set -euo pipefail
+          if bash lastdb-cloud/cloud.sh 2> "$RUNNER_TEMP/refuse.err"; then
+            echo "target dev ran on a pull_request event" >&2
+            exit 1
+          fi
+          grep -q "never runs on pull_request" "$RUNNER_TEMP/refuse.err"
