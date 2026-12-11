@@ -1,0 +1,4 @@
+# Place in the CI layer hierarchy (decision-2026-12-11-ci-checks-point-down-layer-hierarchy).
+# The shared CI library sits below every repository and uses none of them.
+layer = "library"
+depends_on = []
