@@ -1,0 +1,56 @@
+name: Fetch a LastDB app dependency from the App Registry
+description: Resolve an app that the caller declares in lastdb-app.json dependencies against the signed public PROD App Registry list, verify the list signature and the release tarball, and extract the newest listed release that satisfies the range into a directory.
+inputs:
+  app-id:
+    description: App id of the dependency, as listed in the App Registry.
+    required: true
+  path:
+    description: Directory to extract the release into. It must not exist or must be empty.
+    required: true
+  version-range:
+    description: SemVer range to satisfy. Empty (the default) reads the range from the dependencies of the caller's manifest.
+    default: ""
+  manifest:
+    description: The caller's lastdb-app.json, read when version-range is empty.
+    default: lastdb-app.json
+  channel:
+    description: Registry channel, stable or next.
+    default: stable
+  api-version:
+    description: App API version of the registry list.
+    default: "1"
+outputs:
+  version:
+    description: The release version that was extracted.
+    value: ${{ steps.fetch.outputs.version }}
+  sha:
+    description: Source commit of the release, as the signed list names it.
+    value: ${{ steps.fetch.outputs.sha }}
+  sha256:
+    description: SHA-256 of the release tarball.
+    value: ${{ steps.fetch.outputs.sha256 }}
+  range:
+    description: The version range that was resolved.
+    value: ${{ steps.fetch.outputs.range }}
+  path:
+    description: Absolute path of the extracted release.
+    value: ${{ steps.fetch.outputs.path }}
+  source:
+    description: Source repository URL from the signed listing.
+    value: ${{ steps.fetch.outputs.source }}
+runs:
+  using: composite
+  steps:
+    - name: Fetch and verify the App Registry release
+      id: fetch
+      shell: bash
+      env:
+        APP_ID: ${{ inputs.app-id }}
+        DEST: ${{ inputs.path }}
+        RANGE: ${{ inputs.version-range }}
+        MANIFEST: ${{ inputs.manifest }}
+        CHANNEL: ${{ inputs.channel }}
+        API_VERSION: ${{ inputs.api-version }}
+      run: |
+        python3 -I "$GITHUB_ACTION_PATH/fetch.py" --app-id "$APP_ID" --path "$DEST" \
+          --version-range "$RANGE" --manifest "$MANIFEST" --channel "$CHANNEL" --api-version "$API_VERSION"

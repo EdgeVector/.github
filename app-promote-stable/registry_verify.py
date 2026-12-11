@@ -103,7 +103,7 @@ def _verify_ed25519_openssl(pub_raw: bytes, message: bytes, sig_bytes: bytes) ->
             raise SystemExit(f"{CALLER}: releases.signed.json Ed25519 signature verification failed")
 
 
-def verify_signed_bundle(bundle: object, env_name: str, shared) -> dict:
+def verify_signed_bundle(bundle: object, env_name: str, shared, channel: str = "stable") -> dict:
     if not isinstance(bundle, dict):
         raise SystemExit(f"{CALLER}: releases.signed.json bundle must be a JSON object")
     payload_b64 = bundle.get("payload")
@@ -144,7 +144,7 @@ def verify_signed_bundle(bundle: object, env_name: str, shared) -> dict:
         raise SystemExit(f"{CALLER}: releases.signed.json payload document must be a JSON object")
     if type(doc.get("list_version")) is not int or doc.get("list_version") != 2:
         raise SystemExit(f"{CALLER}: releases.signed.json unexpected list_version '{doc.get('list_version')}'")
-    if doc.get("channel") != "stable":
+    if doc.get("channel") != channel:
         raise SystemExit(f"{CALLER}: releases.signed.json unexpected channel '{doc.get('channel')}'")
     if doc.get("environment") != env_name:
         raise SystemExit(
@@ -153,21 +153,25 @@ def verify_signed_bundle(bundle: object, env_name: str, shared) -> dict:
     return doc
 
 
-def fetch_public_stable_versions(env_name: str, shared) -> dict[str, list[str]]:
-    url = f"{resolve_registry_index_url(env_name, shared)}/stable/api/1/releases.signed.json"
+def fetch_signed_list(env_name: str, shared, channel: str = "stable", api_version: int = 1) -> dict:
+    """Fetch <index>/<channel>/api/<api_version>/releases.signed.json and return its verified payload."""
+    url = f"{resolve_registry_index_url(env_name, shared)}/{channel}/api/{api_version}/releases.signed.json"
     req = urllib.request.Request(url, headers={"User-Agent": f"edgevector-{CALLER}"}, method="GET")
     try:
         with urllib.request.build_opener(shared.NoRedirect).open(req, timeout=30) as response:
             raw = response.read(4 * 1024 * 1024 + 1)
             if len(raw) > 4 * 1024 * 1024:
-                raise SystemExit(f"{CALLER}: stable releases bundle exceeded size bound")
+                raise SystemExit(f"{CALLER}: {channel} releases bundle exceeded size bound")
             bundle = json.loads(raw)
     except urllib.error.HTTPError as exc:
-        raise SystemExit(f"{CALLER}: failed to read {env_name} stable catalogue (HTTP {exc.code})") from None
+        raise SystemExit(f"{CALLER}: failed to read {env_name} {channel} catalogue (HTTP {exc.code})") from None
     except ValueError:
-        raise SystemExit(f"{CALLER}: stable releases bundle is not valid JSON") from None
+        raise SystemExit(f"{CALLER}: {channel} releases bundle is not valid JSON") from None
+    return verify_signed_bundle(bundle, env_name, shared, channel)
 
-    doc = verify_signed_bundle(bundle, env_name, shared)
+
+def fetch_public_stable_versions(env_name: str, shared) -> dict[str, list[str]]:
+    doc = fetch_signed_list(env_name, shared)
     versions: dict[str, list[str]] = {}
     for entry in doc.get("releases", []) + doc.get("apps", []):
         if not isinstance(entry, dict) or entry.get("status") != "listed":
