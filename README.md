@@ -20,12 +20,12 @@ Callers pin these composite actions by full 40-character commit SHA so repositor
 
 **Rule (since 2026-12-11).** CI checks point down only. A repository's CI installs released versions of the repositories it builds on; it never checks out, clones, runs or names a repository above it. A lower layer protects the layers above it with its own contract and a sample consumer it writes itself (as LastDB's app contract does), never by running theirs. An app never checks out another app: it installs that app's App Registry release, as declared in `lastdb-app.json` `dependencies`.
 
-Layers, bottom up: this library; the LastDB core; LastDB Cloud and distribution (packaging, the App Registry, the website); apps and developer tools. Repositories outside the product stack (host tooling, marketing sites) say so and are not scanned.
+Layers, bottom up: this library; the LastDB core; LastDB Cloud; the App Registry (the signed catalog of apps, publishing, dependency resolution and revocation, which every app install and upgrade goes through); distribution (packaging and the website); apps and developer tools. Repositories outside the product stack (host tooling, marketing sites) say so and are not scanned.
 
 Each repository states its own place in `.ci-layer.toml` at its root. There is no central map, so a public repository never has to name a private one:
 
 ```toml
-layer = "app"                                # library | core | cloud | distribution | app | tool | outside
+layer = "app"                                # library | core | cloud | registry | distribution | app | tool | outside
 depends_on = ["lastdb"]                      # EdgeVector repositories below this one that CI may use
 publishes_to = []                            # repositories this one's release writes its own build to (e.g. a Homebrew tap)
 ```
