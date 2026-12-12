@@ -1,0 +1,10 @@
+{
+  "list_version": 2,
+  "channel": "stable",
+  "api_version": 2,
+  "generated_at": "2026-12-12T00:00:00Z",
+  "environment": "prod",
+  "seq": 1,
+  "apps": [],
+  "releases": []
+}

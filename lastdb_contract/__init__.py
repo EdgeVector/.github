@@ -22,7 +22,9 @@ def decode(name: str, value: object, caller: str):
     try:
         Draft202012Validator({"$ref": f"{_ID}#/components/schemas/{name}"}, registry=_REG).validate(value)
     except ValidationError as exc:
-        raise SystemExit(f"{caller}: {name} contract decode failed: {exc.message}") from None
+        path = "/".join(str(p) for p in exc.absolute_path)
+        detail = f"{path}: {exc.message}" if path else exc.message
+        raise SystemExit(f"{caller}: {name} contract decode failed: {detail}") from None
     return value
 
 

@@ -190,6 +190,10 @@ def fetch_signed_list(env_name: str, shared, channel: str = "stable", api_versio
                 raise SystemExit(f"{CALLER}: {channel} releases bundle exceeded size bound")
             bundle = json.loads(raw)
     except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            raise SystemExit(
+                f"{CALLER}: {channel}/api/{api_version} catalogue not published (HTTP 404)"
+            ) from None
         raise SystemExit(
             f"{CALLER}: failed to read {env_name} {channel}/api/{api_version} catalogue "
             f"(HTTP {exc.code})"
