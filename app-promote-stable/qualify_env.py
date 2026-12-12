@@ -13,9 +13,14 @@ import subprocess
 import sys
 import tempfile
 
-from registry_verify import resolve_registry_index_url
+from registry_verify import (
+    fetch_signed_list,
+    find_listed_sha,
+    resolve_registry_index_url,
+)
 
 CALLER = "app-promote-stable"
+SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 SHA64_RE = re.compile(r"^[0-9a-f]{64}$")
 STRIP_ENV_KEYS = (
     "LASTDB_HOME",
@@ -153,6 +158,101 @@ def _prepare_qual_session(lastdb_bin: str, env_name: str, shared) -> tuple[Path,
     return session_dir, env
 
 
+def _blocked_homebrew_app_api_message(
+    env_name: str,
+    app_id: str,
+    target_sha: str,
+    app_api_version: int,
+    hb_version: str,
+    visible_sha: str | None,
+    detail: str,
+) -> str:
+    return (
+        f"{CALLER}: Homebrew stable LastDB `{hb_version}` cannot qualify '{app_id}' for "
+        f"app API {app_api_version}. Promote target `{target_sha}` is listed on "
+        f"`{env_name}` next/api/{app_api_version}; this Homebrew binary resolves "
+        f"{('`' + visible_sha + '`') if visible_sha else 'no matching next listing'} "
+        f"instead ({detail}). Promoting to stable cannot proceed until a Homebrew "
+        f"stable LastDB release serves app API {app_api_version}."
+    )
+
+
+def assert_homebrew_sees_next_target(
+    lastdb_bin: str,
+    env_name: str,
+    app_id: str,
+    target_sha: str,
+    app_api_version: int,
+    hb_version: str,
+    shared,
+) -> None:
+    """Refuse promotion before install when Homebrew stable reads a different API plane.
+
+    A LastDB node reads only `<channel>/api/<APP_API_VERSION>/releases.signed.json`.
+    Homebrew stable that still serves app API 1 will install the api/1 next listing
+    even when the promote target lives on api/2.
+    """
+    scratch_parent = os.environ.get("RUNNER_TEMP") or "/tmp"
+    probe_dir = Path(tempfile.mkdtemp(prefix="ldb-api-probe-", dir=scratch_parent)).resolve()
+    empty_home = probe_dir / "home"
+    empty_home.mkdir(mode=0o700)
+    env = clean_qual_env(lastdb_bin, env_name, shared)
+    try:
+        proc = _run_logged(
+            [
+                lastdb_bin, "--data-dir", str(empty_home),
+                "app", "list", app_id,
+                "--env", env_name, "--channel", "next", "--json",
+            ],
+            probe_dir, env, 60, shared,
+        )
+        visible_sha: str | None = None
+        if proc.returncode == 0 and proc.stdout.strip():
+            try:
+                entry = json.loads(proc.stdout)
+            except ValueError:
+                entry = None
+            if isinstance(entry, dict):
+                sha = entry.get("sha")
+                if isinstance(sha, str) and SHA40_RE.fullmatch(sha):
+                    visible_sha = sha
+        if visible_sha == target_sha:
+            return
+
+        signed_target = find_listed_sha(
+            fetch_signed_list(env_name, shared, channel="next", api_version=app_api_version),
+            app_id,
+        )
+        if visible_sha is None:
+            detail = (
+                f"exit {proc.returncode}"
+                if proc.returncode != 0
+                else "list reply had no sha"
+            )
+            if signed_target == target_sha:
+                detail = (
+                    f"{detail}; signed next/api/{app_api_version} has the promote target"
+                )
+            raise SystemExit(
+                _blocked_homebrew_app_api_message(
+                    env_name, app_id, target_sha, app_api_version, hb_version, None, detail
+                )
+            )
+        detail = f"Homebrew `app list` next sha `{visible_sha}`"
+        if signed_target == target_sha and visible_sha != target_sha:
+            detail += (
+                f"; signed next/api/{app_api_version} has `{target_sha}` "
+                "(Homebrew stable is reading a different app API catalogue)"
+            )
+        raise SystemExit(
+            _blocked_homebrew_app_api_message(
+                env_name, app_id, target_sha, app_api_version, hb_version, visible_sha, detail
+            )
+        )
+    finally:
+        shutil.rmtree(probe_dir, ignore_errors=True)
+
+
 def _install_next_for_qual(
     lastdb_bin: str, session_dir: Path, env: dict[str, str], env_name: str, app_id: str, shared
 ) -> None:
@@ -188,7 +288,18 @@ def _install_next_for_qual(
         )
 
 
-def qualify_public(lastdb_bin: str, env_name: str, app_id: str, target_sha: str, shared) -> str:
+def qualify_public(
+    lastdb_bin: str,
+    env_name: str,
+    app_id: str,
+    target_sha: str,
+    app_api_version: int,
+    hb_version: str,
+    shared,
+) -> str:
+    assert_homebrew_sees_next_target(
+        lastdb_bin, env_name, app_id, target_sha, app_api_version, hb_version, shared
+    )
     session_dir, env = _prepare_qual_session(lastdb_bin, env_name, shared)
     try:
         up = _run_logged([lastdb_bin, "dev", "--session", "promote", "up", "--json"], session_dir, env, 120, shared)
@@ -216,9 +327,18 @@ def qualify_public(lastdb_bin: str, env_name: str, app_id: str, target_sha: str,
             raise SystemExit(f"{CALLER}: app status missing '{app_id}'")
         if entry.get("state") != "current":
             raise SystemExit(f"{CALLER}: expected state 'current', got '{entry.get('state')}'")
-        if entry.get("installed_release") != target_sha:
+        installed = entry.get("installed_release")
+        if installed != target_sha:
             raise SystemExit(
-                f"{CALLER}: installed release '{entry.get('installed_release')}' does not match '{target_sha}'"
+                _blocked_homebrew_app_api_message(
+                    env_name,
+                    app_id,
+                    target_sha,
+                    app_api_version,
+                    hb_version,
+                    installed if isinstance(installed, str) else None,
+                    "post-install status sha mismatch",
+                )
             )
         if entry.get("probe") is not None:
             raise SystemExit(f"{CALLER}: probe reported failure: {entry.get('probe')}")
@@ -232,7 +352,18 @@ def qualify_public(lastdb_bin: str, env_name: str, app_id: str, target_sha: str,
         shutil.rmtree(session_dir, ignore_errors=True)
 
 
-def qualify_private(lastdb_bin: str, worktree: Path, app_id: str, env_name: str, shared) -> None:
+def qualify_private(
+    lastdb_bin: str,
+    worktree: Path,
+    app_id: str,
+    env_name: str,
+    app_api_version: int,
+    hb_version: str,
+    shared,
+) -> None:
+    # Private apps are not installed from the public next catalogue. Homebrew
+    # stable still binds only its own APP_API_VERSION; a mismatch fails
+    # `lastdb dev check` with the node's version_mismatch contract error.
     env = clean_qual_env(lastdb_bin, env_name, shared)
     scratch_parent = os.environ.get("RUNNER_TEMP") or "/tmp"
     copy_dir = Path(tempfile.mkdtemp(prefix="ldb-qual-priv-", dir=scratch_parent)).resolve()
@@ -245,7 +376,9 @@ def qualify_private(lastdb_bin: str, worktree: Path, app_id: str, env_name: str,
             if not proc.stderr.strip() and proc.stdout.strip():
                 print(shared.redact(proc.stdout.strip()), file=sys.stderr, flush=True)
             raise SystemExit(
-                f"{CALLER}: Homebrew stable 'lastdb dev check' failed for '{app_id}' (exit {proc.returncode})"
+                f"{CALLER}: Homebrew stable 'lastdb dev check' failed for '{app_id}' "
+                f"(exit {proc.returncode}; Homebrew `{hb_version}` must serve app API "
+                f"{app_api_version})"
             )
         report = json.loads(proc.stdout)
         if report.get("ok") is not True or report.get("app") != app_id:

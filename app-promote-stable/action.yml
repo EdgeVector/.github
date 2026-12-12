@@ -53,6 +53,9 @@ outputs:
   sha:
     description: "Exact next-listed commit SHA qualified and promoted to stable."
     value: ${{ steps.check.outputs.target_sha }}
+  app-api-version:
+    description: "Manifest app_api_version; Homebrew stable must serve this exact app API plane."
+    value: ${{ steps.check.outputs.app_api_version }}
   homebrew-lastdb-version:
     description: "Released Homebrew stable LastDB version used for qualification."
     value: ${{ steps.homebrew.outputs.version || '' }}

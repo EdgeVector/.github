@@ -198,18 +198,69 @@ def fetch_signed_list(env_name: str, shared, channel: str = "stable", api_versio
                 raise SystemExit(f"{CALLER}: {channel} releases bundle exceeded size bound")
             bundle = json.loads(raw)
     except urllib.error.HTTPError as exc:
-        raise SystemExit(f"{CALLER}: failed to read {env_name} {channel} catalogue (HTTP {exc.code})") from None
+        raise SystemExit(
+            f"{CALLER}: failed to read {env_name} {channel}/api/{api_version} catalogue "
+            f"(HTTP {exc.code})"
+        ) from None
     except ValueError:
         raise SystemExit(f"{CALLER}: {channel} releases bundle is not valid JSON") from None
-    return verify_signed_bundle(bundle, env_name, shared, channel)
+    doc = verify_signed_bundle(bundle, env_name, shared, channel)
+    if doc.get("api_version") != api_version:
+        raise SystemExit(
+            f"{CALLER}: {channel}/api/{api_version} catalogue api_version "
+            f"'{doc.get('api_version')}' does not match requested {api_version}"
+        )
+    return doc
 
 
-def fetch_public_stable_versions(env_name: str, shared) -> dict[str, list[str]]:
-    doc = fetch_signed_list(env_name, shared)
-    versions: dict[str, list[str]] = {}
-    for entry in doc.get("releases", []) + doc.get("apps", []):
-        if not isinstance(entry, dict) or entry.get("status") != "listed":
+def iter_listed_entries(doc: dict):
+    for entry in list(doc.get("releases") or []) + list(doc.get("apps") or []):
+        if isinstance(entry, dict) and entry.get("status") == "listed":
+            yield entry
+
+
+def find_listed_sha(doc: dict, app_id: str, version: str | None = None) -> str | None:
+    """Return the listed source commit for app_id (optionally pinned to version), else None."""
+    for entry in iter_listed_entries(doc):
+        if entry.get("app_id") != app_id:
             continue
+        if version is not None and entry.get("app_version") != version:
+            continue
+        sha = entry.get("sha")
+        if isinstance(sha, str) and len(sha) == 40 and all(c in "0123456789abcdef" for c in sha):
+            return sha
+    return None
+
+
+def require_next_listing_sha(
+    env_name: str,
+    app_id: str,
+    version: str,
+    target_sha: str,
+    app_api_version: int,
+    shared,
+) -> None:
+    """Confirm the promote target is the signed next listing for this app API plane."""
+    doc = fetch_signed_list(env_name, shared, channel="next", api_version=app_api_version)
+    listed_sha = find_listed_sha(doc, app_id, version)
+    if listed_sha is None:
+        raise SystemExit(
+            f"{CALLER}: '{app_id}' '{version}' is not listed on signed "
+            f"'{env_name}' next/api/{app_api_version}"
+        )
+    if listed_sha != target_sha:
+        raise SystemExit(
+            f"{CALLER}: signed '{env_name}' next/api/{app_api_version} lists "
+            f"'{app_id}' '{version}' at '{listed_sha}', not promote target '{target_sha}'"
+        )
+
+
+def fetch_public_stable_versions(
+    env_name: str, shared, api_version: int
+) -> dict[str, list[str]]:
+    doc = fetch_signed_list(env_name, shared, channel="stable", api_version=api_version)
+    versions: dict[str, list[str]] = {}
+    for entry in iter_listed_entries(doc):
         dep_id = entry.get("app_id")
         ver = entry.get("app_version")
         if isinstance(dep_id, str) and isinstance(ver, str):
@@ -225,10 +276,11 @@ def verify_stable_dependencies(
     version: str,
     deps: dict[str, str],
     shared,
+    app_api_version: int,
 ) -> None:
     if not deps:
         return
-    stable_versions = fetch_public_stable_versions(env_name, shared)
+    stable_versions = fetch_public_stable_versions(env_name, shared, app_api_version)
     missing: list[str] = []
     for dep_id, spec in sorted(deps.items()):
         available = stable_versions.get(dep_id, [])
@@ -240,12 +292,15 @@ def verify_stable_dependencies(
             ) from None
         if not satisfied:
             avail_text = ", ".join(sorted(available)) if available else "none"
-            missing.append(f"`{dep_id}` (`{spec}`; {env_name} stable has: {avail_text})")
+            missing.append(
+                f"`{dep_id}` (`{spec}`; {env_name} stable/api/{app_api_version} has: {avail_text})"
+            )
     if missing:
         detail = "; ".join(missing)
         shared.write_summary(
             f"### Blocked stable promotion for `{app_id}` `{version}`\n\n"
-            f"Declared dependencies are not yet satisfied on `{env_name}` `stable`: {detail}.\n"
+            f"Declared dependencies are not yet satisfied on `{env_name}` "
+            f"`stable/api/{app_api_version}`: {detail}.\n"
             f"Promote the missing dependency app(s) to `{env_name}` `stable` first."
         )
         raise SystemExit(f"{CALLER}: dependencies not satisfied on {env_name} stable: {detail}")
