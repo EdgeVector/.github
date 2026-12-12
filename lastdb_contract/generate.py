@@ -77,7 +77,8 @@ def smoke():
     assert "VersionedInterfaceListDoc" in SCHEMAS
     decode("PublishAppResponse", {"status": "listed"}, "smoke")
     subprocess.check_call([sys.executable, "-m", "pyflakes", str(ROOT / "__init__.py"),
-                           str(Path(__file__)), *map(str, scripts)])
+                           str(Path(__file__)), *map(str, scripts),
+                           str(root / "app-dependency" / "check_fixtures.py")])
     for path in (scripts[0], scripts[2], scripts[5]):
         subprocess.check_call([sys.executable, str(path), "--help"], stdout=subprocess.DEVNULL)
     for path in scripts:
@@ -86,6 +87,7 @@ def smoke():
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         print(f"imported {path.relative_to(root)}")
+    subprocess.check_call([sys.executable, str(root / "app-dependency" / "check_fixtures.py")])
 
 
 if __name__ == "__main__":

@@ -1,0 +1,26 @@
+{
+  "list_version": 2,
+  "channel": "stable",
+  "api_version": 2,
+  "generated_at": "2026-12-12T00:00:00Z",
+  "environment": "prod",
+  "seq": 2,
+  "apps": [
+    {
+      "app_id": "other",
+      "channel": "stable",
+      "app_version": "1.0.0",
+      "source": "https://github.com/EdgeVector/other.git",
+      "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "api_version": 2,
+      "lastdb_build": "0.0.0",
+      "publisher_account": "edgevector",
+      "publisher_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "publisher_sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "status": "listed",
+      "published_at": "2026-12-12T00:00:00Z",
+      "dependencies": {}
+    }
+  ],
+  "releases": []
+}

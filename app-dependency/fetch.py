@@ -49,6 +49,8 @@ def declared_range(manifest_path: Path, app_id: str) -> str:
 
 
 def pick_release(doc: dict, app_id: str, spec: str, api_version: int) -> dict:
+    channel = doc.get("channel")
+    plane = f"{channel}/api/{api_version}"
     best: dict | None = None
     seen: list[str] = []
     for entry in list(doc.get("releases") or []) + list(doc.get("apps") or []):
@@ -67,8 +69,10 @@ def pick_release(doc: dict, app_id: str, spec: str, api_version: int) -> dict:
         if ok and (best is None or cmp_semver(parse_semver(version), parse_semver(best["app_version"])) > 0):
             best = entry
     if best is None:
-        listed = ", ".join(sorted(set(seen))) or "none"
-        fail(f"no listed '{app_id}' release satisfies {spec!r} on {doc.get('channel')} (listed: {listed})")
+        if not seen:
+            fail(f"{app_id} not published on {plane}")
+        listed = ", ".join(sorted(set(seen)))
+        fail(f"no listed '{app_id}' release satisfies {spec!r} on {plane} (listed: {listed})")
     return best
 
 
