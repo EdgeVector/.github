@@ -13,10 +13,7 @@ import sys
 import urllib.error
 import urllib.request
 
-_REPO_ROOT = Path(__file__).resolve().parent.parent
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
-
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lastdb_contract import decode  # noqa: E402
 
 PROD_REGISTRY_API_URL = "https://t37yopm41e.execute-api.us-east-1.amazonaws.com"
@@ -327,5 +324,4 @@ def fetch_owned_state(
     interfaces = list(owned.get("interfaces") or [])
     if "tarballs" not in owned:
         return interfaces, None
-    tarball_shas = {str(item["sha"]).lower() for item in owned.get("tarballs") or [] if item.get("sha")}
-    return interfaces, tarball_shas
+    return interfaces, {str(item["sha"]).lower() for item in owned.get("tarballs") or [] if item.get("sha")}

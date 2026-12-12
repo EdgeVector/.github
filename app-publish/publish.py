@@ -13,10 +13,7 @@ import subprocess
 import sys
 import tempfile
 
-_REPO_ROOT = Path(__file__).resolve().parent.parent
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
-
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lastdb_contract import decode_json  # noqa: E402
 from github_checks import (
     decode_publish_key,
@@ -97,11 +94,11 @@ def mode_check() -> None:
         )
         matching = [
             row for row in interfaces
-            if row["channel"] == channel and row["status"] == "listed"
+            if row.get("channel") == channel and row.get("status") == "listed"
         ]
-        same_ver = next((row for row in matching if row["app_version"] == version), None)
+        same_ver = next((row for row in matching if row.get("app_version") == version), None)
         if same_ver is not None:
-            listed_sha = str(same_ver["sha"])
+            listed_sha = str(same_ver.get("sha") or "")
             if listed_sha.lower() == head_sha.lower():
                 if tarball_shas is None or listed_sha.lower() in tarball_shas:
                     write_summary(
@@ -183,15 +180,12 @@ def mode_publish() -> None:
             raise SystemExit(f"{CALLER}: lastdb app publish exited {proc.returncode}")
         reply = decode_json("AppPublishJson", proc.stdout, CALLER)
         if reply["status"] != "listed":
-            raise SystemExit(
-                f"{CALLER}: AppPublishJson status is {reply['status']!r}, expected 'listed'"
-            )
-        audience = reply.get("audience") or "public"
+            raise SystemExit(f"{CALLER}: AppPublishJson status is {reply['status']!r}, expected 'listed'")
         set_output("published", "true")
         write_summary(
             f"### Published `{app_id}` `{version}` to `{env_name}` `{channel}`\n\n"
             f"- Commit: `{head_sha}`\n"
-            f"- Audience: `{audience}`\n"
+            f"- Audience: `{reply.get('audience') or 'public'}`\n"
             f"- LastDB CLI: `{lastdb_tag}`\n"
         )
     finally:

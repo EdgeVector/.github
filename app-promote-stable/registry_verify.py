@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import argparse
 import base64
 import hashlib
 import importlib.util
@@ -17,10 +16,7 @@ import tempfile
 import urllib.error
 import urllib.request
 
-_REPO_ROOT = Path(__file__).resolve().parent.parent
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
-
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lastdb_contract import decode  # noqa: E402
 from semver_range import semver_satisfies
 
@@ -146,16 +142,14 @@ def _verify_ed25519_openssl(pub_raw: bytes, message: bytes, sig_bytes: bytes) ->
 
 def verify_signed_bundle(bundle: object, env_name: str, shared, channel: str = "stable") -> dict:
     envelope = decode("SignedInterfaceListEnvelope", bundle, CALLER)
-    payload_b64 = envelope["payload"]
-    sig_env = envelope["signature"]
     try:
-        raw_payload = base64.b64decode(payload_b64, validate=True)
+        raw_payload = base64.b64decode(envelope["payload"], validate=True)
     except ValueError:
         raise SystemExit(f"{CALLER}: releases.signed.json payload is invalid base64") from None
-
     digest_hex = hashlib.sha256(raw_payload).hexdigest()
     pub_raw = _resolve_registry_list_key(env_name, shared)
     expected_key_id = hashlib.sha256(pub_raw).hexdigest()
+    sig_env = envelope["signature"]
     if sig_env["alg"] != "ed25519":
         raise SystemExit(f"{CALLER}: unexpected releases.signed.json signature algorithm '{sig_env['alg']}'")
     if sig_env["payload_sha256"] != digest_hex:
@@ -168,9 +162,7 @@ def verify_signed_bundle(bundle: object, env_name: str, shared, channel: str = "
         raise SystemExit(f"{CALLER}: releases.signed.json signature is invalid base64") from None
     if len(sig_bytes) != 64:
         raise SystemExit(f"{CALLER}: releases.signed.json signature must be 64 bytes")
-
     _verify_ed25519_signature(pub_raw, digest_hex.encode("ascii"), sig_bytes)
-
     try:
         payload_doc = json.loads(raw_payload)
     except ValueError:
@@ -205,28 +197,28 @@ def fetch_signed_list(env_name: str, shared, channel: str = "stable", api_versio
     except ValueError:
         raise SystemExit(f"{CALLER}: {channel} releases bundle is not valid JSON") from None
     doc = verify_signed_bundle(bundle, env_name, shared, channel)
-    if doc["api_version"] != api_version:
+    if doc.get("api_version") != api_version:
         raise SystemExit(
             f"{CALLER}: {channel}/api/{api_version} catalogue api_version "
-            f"'{doc['api_version']}' does not match requested {api_version}"
+            f"'{doc.get('api_version')}' does not match requested {api_version}"
         )
     return doc
 
 
 def iter_listed_entries(doc: dict):
-    for entry in list(doc.get("releases") or []) + list(doc["apps"]):
-        if entry["status"] == "listed":
+    for entry in list(doc.get("releases") or []) + list(doc.get("apps") or []):
+        if isinstance(entry, dict) and entry.get("status") == "listed":
             yield entry
 
 
 def find_listed_sha(doc: dict, app_id: str, version: str | None = None) -> str | None:
     """Return the listed source commit for app_id (optionally pinned to version), else None."""
     for entry in iter_listed_entries(doc):
-        if entry["app_id"] != app_id:
+        if entry.get("app_id") != app_id:
             continue
-        if version is not None and entry["app_version"] != version:
+        if version is not None and entry.get("app_version") != version:
             continue
-        sha = entry["sha"]
+        sha = entry.get("sha")
         if isinstance(sha, str) and len(sha) == 40 and all(c in "0123456789abcdef" for c in sha):
             return sha
     return None
@@ -261,24 +253,13 @@ def fetch_public_stable_versions(
     doc = fetch_signed_list(env_name, shared, channel="stable", api_version=api_version)
     versions: dict[str, list[str]] = {}
     for entry in iter_listed_entries(doc):
-        dep_id = entry["app_id"]
-        ver = entry["app_version"]
-        bucket = versions.setdefault(dep_id, [])
-        if ver not in bucket:
-            bucket.append(ver)
+        dep_id = entry.get("app_id")
+        ver = entry.get("app_version")
+        if isinstance(dep_id, str) and isinstance(ver, str):
+            bucket = versions.setdefault(dep_id, [])
+            if ver not in bucket:
+                bucket.append(ver)
     return versions
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="Signed catalogue verification helpers for app-promote-stable."
-    )
-    parser.parse_args()
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
 
 
 def verify_stable_dependencies(

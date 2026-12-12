@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import argparse
 import importlib.util
 import json
 import os
@@ -14,10 +13,7 @@ import subprocess
 import sys
 import tempfile
 
-_REPO_ROOT = Path(__file__).resolve().parent.parent
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
-
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lastdb_contract import decode_json  # noqa: E402
 from registry_verify import (
     fetch_signed_list,
@@ -220,8 +216,7 @@ def assert_homebrew_sees_next_target(
         )
         visible_sha: str | None = None
         if proc.returncode == 0 and proc.stdout.strip():
-            entry = decode_json("VersionedInterfaceListEntry", proc.stdout, CALLER)
-            sha = entry["sha"]
+            sha = decode_json("VersionedInterfaceListEntry", proc.stdout, CALLER).get("sha")
             if isinstance(sha, str) and SHA40_RE.fullmatch(sha):
                 visible_sha = sha
         if visible_sha == target_sha:
@@ -429,19 +424,5 @@ def publish_stable_release(
         raise SystemExit(f"{CALLER}: lastdb app publish --channel stable exited {proc.returncode}")
     reply = decode_json("AppPublishJson", proc.stdout, CALLER)
     if reply["status"] != "listed":
-        raise SystemExit(
-            f"{CALLER}: AppPublishJson status is {reply['status']!r}, expected 'listed'"
-        )
+        raise SystemExit(f"{CALLER}: AppPublishJson status is {reply['status']!r}, expected 'listed'")
     return reply
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="Homebrew qualification helpers for app-promote-stable."
-    )
-    parser.parse_args()
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

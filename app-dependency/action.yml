@@ -41,6 +41,9 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Install LastDB contract decoder
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/../lastdb_contract/install.sh"
     - name: Fetch and verify the App Registry release
       id: fetch
       shell: bash
@@ -52,5 +55,5 @@ runs:
         CHANNEL: ${{ inputs.channel }}
         API_VERSION: ${{ inputs.api-version }}
       run: |
-        python3 -I "$GITHUB_ACTION_PATH/fetch.py" --app-id "$APP_ID" --path "$DEST" \
+        python3 "$GITHUB_ACTION_PATH/fetch.py" --app-id "$APP_ID" --path "$DEST" \
           --version-range "$RANGE" --manifest "$MANIFEST" --channel "$CHANNEL" --api-version "$API_VERSION"

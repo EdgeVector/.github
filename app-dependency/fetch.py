@@ -19,9 +19,8 @@ import tempfile
 import urllib.error
 import urllib.request
 
-_REPO_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(_REPO_ROOT))
-sys.path.insert(0, str(_REPO_ROOT / "app-promote-stable"))
+_ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(_ROOT), str(_ROOT / "app-promote-stable")]
 
 from lastdb_contract import decode  # noqa: E402
 import registry_verify  # noqa: E402
@@ -52,13 +51,13 @@ def declared_range(manifest_path: Path, app_id: str) -> str:
 def pick_release(doc: dict, app_id: str, spec: str, api_version: int) -> dict:
     best: dict | None = None
     seen: list[str] = []
-    for entry in list(doc.get("releases") or []) + list(doc["apps"]):
-        if entry["app_id"] != app_id:
+    for entry in list(doc.get("releases") or []) + list(doc.get("apps") or []):
+        if not isinstance(entry, dict) or entry.get("app_id") != app_id:
             continue
-        if entry["status"] != "listed" or entry["api_version"] != api_version:
+        if entry.get("status") != "listed" or entry.get("api_version") != api_version:
             continue
-        version = entry["app_version"]
-        if parse_semver(version) is None:
+        version = entry.get("app_version")
+        if not isinstance(version, str) or parse_semver(version) is None:
             continue
         seen.append(version)
         try:
@@ -69,7 +68,7 @@ def pick_release(doc: dict, app_id: str, spec: str, api_version: int) -> dict:
             best = entry
     if best is None:
         listed = ", ".join(sorted(set(seen))) or "none"
-        fail(f"no listed '{app_id}' release satisfies {spec!r} on {doc['channel']} (listed: {listed})")
+        fail(f"no listed '{app_id}' release satisfies {spec!r} on {doc.get('channel')} (listed: {listed})")
     return best
 
 
@@ -128,11 +127,11 @@ def main() -> None:
     shared = registry_verify.load_shared_checks()
     index = registry_verify.resolve_registry_index_url(ENV_NAME, shared)
     doc = registry_verify.fetch_signed_list(ENV_NAME, shared, args.channel, args.api_version)
-    if doc["api_version"] != args.api_version:
-        fail(f"signed list api_version {doc['api_version']} != {args.api_version}")
+    if doc.get("api_version") != args.api_version:
+        fail(f"signed list api_version {doc.get('api_version')} != {args.api_version}")
     entry = pick_release(doc, args.app_id, spec, args.api_version)
-    version, sha = entry["app_version"], entry["sha"]
-    if len(sha) != 40 or any(c not in "0123456789abcdef" for c in sha):
+    version, sha = entry["app_version"], entry.get("sha")
+    if not isinstance(sha, str) or len(sha) != 40 or any(c not in "0123456789abcdef" for c in sha):
         fail(f"listing of {args.app_id} {version} has no valid source commit")
     meta_raw = (doc.get("tarballs") or {}).get(f"{args.app_id}@{sha}")
     if meta_raw is None:
@@ -164,7 +163,7 @@ def main() -> None:
         f"sha256={meta['sha256']}",
         f"range={spec}",
         f"path={resolved}",
-        f"source={entry['source']}",
+        f"source={entry.get('source', '')}",
     ])
     write_github("GITHUB_STEP_SUMMARY", [
         f"App dependency `{args.app_id}`: `{version}` (`{sha}`) from the PROD `{args.channel}` "

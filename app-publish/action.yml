@@ -51,6 +51,9 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Install LastDB contract decoder
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/../lastdb_contract/install.sh"
     - name: Check publish eligibility and version status
       id: check
       shell: bash
