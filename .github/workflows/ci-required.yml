@@ -11,8 +11,8 @@ permissions:
   contents: read
 
 jobs:
-  ci-required:
-    name: ci-required
+  ci-ubuntu:
+    name: ci-ubuntu
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -30,11 +30,12 @@ jobs:
               ast.parse(Path(name).read_text(), filename=name)
           PY
       - name: Install contract decode dependencies
-        run: |
-          python3 -m pip install --user -r lastdb_contract/requirements.txt pyflakes==3.2.0
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        run: bash lastdb_contract/install.sh
       - name: Check OpenAPI subset and smoke app CI scripts
-        run: python3 lastdb_contract/generate.py --check --smoke
+        run: |
+          # GITHUB_PATH from install.sh applies on this next step; use the venv python.
+          python3 -m pip install pyflakes==3.2.0
+          python3 lastdb_contract/generate.py --check --smoke
 
       - name: Check shell syntax
         run: git ls-files -z '*.sh' | xargs -0 -r -n 1 bash -n
@@ -44,3 +45,34 @@ jobs:
             'ARGV.each { |path| YAML.load_file(path, aliases: true) }'
       - name: Check that CI points down the layers
         uses: ./repo-layer-check
+
+  contract-macos:
+    name: contract-macos
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install via throwaway venv
+        run: bash lastdb_contract/install.sh
+      - name: Smoke contract decode (no cloud calls)
+        run: |
+          # install.sh only prepends the venv on GITHUB_PATH for later steps.
+          python3 -m pip install pyflakes==3.2.0
+          python3 lastdb_contract/generate.py --check --smoke
+
+  ci-required:
+    name: ci-required
+    if: always()
+    needs: [ci-ubuntu, contract-macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - name: Require every job to succeed
+        env:
+          UBUNTU: ${{ needs.ci-ubuntu.result }}
+          MACOS: ${{ needs.contract-macos.result }}
+        run: |
+          test "$UBUNTU" = success
+          test "$MACOS" = success
