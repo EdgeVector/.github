@@ -29,6 +29,46 @@ jobs:
           for name in filter(None, files):
               ast.parse(Path(name).read_text(), filename=name)
           PY
+      - name: Check generated LastDB contract module
+        run: python3 lastdb_contract/generate.py --check
+      - name: Install pyflakes
+        run: python3 -m pip install --user pyflakes==3.2.0
+      - name: Pyflakes app CI Python scripts
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          pyflakes \
+            lastdb_contract/__init__.py \
+            lastdb_contract/generate.py \
+            lastdb_contract/generated.py \
+            app-publish/publish.py \
+            app-publish/github_checks.py \
+            app-dependency/fetch.py \
+            app-promote-stable/registry_verify.py \
+            app-promote-stable/qualify_env.py \
+            app-promote-stable/promote.py
+      - name: Import and --help smoke for changed scripts
+        run: |
+          set -euo pipefail
+          python3 -c 'from lastdb_contract import SCHEMAS, decode; assert "VersionedInterfaceListDoc" in SCHEMAS'
+          python3 app-publish/publish.py --help
+          python3 app-dependency/fetch.py --help
+          python3 app-promote-stable/registry_verify.py --help
+          python3 app-promote-stable/qualify_env.py --help
+          python3 app-promote-stable/promote.py --help
+          # Import each module for real so missing names fail CI (NameError gate).
+          python3 -c 'import importlib.util, sys; from pathlib import Path
+          root = Path(".").resolve()
+          sys.path[:0] = [str(root), str(root / "app-publish"), str(root / "app-promote-stable")]
+          for mod in ("publish", "github_checks", "fetch", "registry_verify", "qualify_env", "promote"):
+              if mod == "fetch":
+                  spec = importlib.util.spec_from_file_location(mod, root / "app-dependency" / "fetch.py")
+              elif mod in ("publish", "github_checks"):
+                  spec = importlib.util.spec_from_file_location(mod, root / "app-publish" / f"{mod}.py")
+              else:
+                  spec = importlib.util.spec_from_file_location(mod, root / "app-promote-stable" / f"{mod}.py")
+              module = importlib.util.module_from_spec(spec)
+              spec.loader.exec_module(module)
+              print(f"imported {mod}")'
       - name: Check shell syntax
         run: git ls-files -z '*.sh' | xargs -0 -r -n 1 bash -n
       - name: Parse workflow and action YAML

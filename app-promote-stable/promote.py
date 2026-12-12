@@ -78,15 +78,15 @@ def _should_skip_existing_stable(
     same_stable = next(
         (
             row for row in interfaces
-            if row.get("channel") == "stable"
-            and row.get("status") == "listed"
-            and row.get("app_version") == version
+            if row["channel"] == "stable"
+            and row["status"] == "listed"
+            and row["app_version"] == version
         ),
         None,
     )
     if same_stable is None:
         return False
-    listed_sha = str(same_stable.get("sha") or "")
+    listed_sha = str(same_stable["sha"])
     if listed_sha.lower() != head_sha.lower():
         SHARED.write_summary(
             f"Skipped stable promotion: `{app_id}` `{version}` is already listed on `{env_name}` `stable` "
@@ -151,9 +151,9 @@ def mode_check() -> None:
     next_row = next(
         (
             row for row in interfaces
-            if row.get("channel") == "next"
-            and row.get("status") == "listed"
-            and row.get("app_version") == version
+            if row["channel"] == "next"
+            and row["status"] == "listed"
+            and row["app_version"] == version
         ),
         None,
     )
@@ -162,7 +162,7 @@ def mode_check() -> None:
             f"{CALLER}: '{app_id}' '{version}' is not listed on '{env_name}' 'next'; "
             "publish to next before promoting to stable"
         )
-    target_sha = str(next_row.get("sha") or "").strip()
+    target_sha = str(next_row["sha"]).strip()
     if not SHA40_RE.fullmatch(target_sha):
         raise SystemExit(f"{CALLER}: next listing for '{app_id}' '{version}' has invalid sha")
 

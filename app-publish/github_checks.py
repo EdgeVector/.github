@@ -9,8 +9,15 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import urllib.error
 import urllib.request
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from lastdb_contract import decode  # noqa: E402
 
 PROD_REGISTRY_API_URL = "https://t37yopm41e.execute-api.us-east-1.amazonaws.com"
 VALID_ENVIRONMENTS = ("dev", "prod")
@@ -316,16 +323,9 @@ def fetch_owned_state(
         if exc.code == 404:
             return [], None
         raise SystemExit(f"{caller}: registry owner read for '{app_id}' failed with HTTP {exc.code}") from None
-    interfaces = data.get("interfaces")
-    parsed_ifaces = interfaces if isinstance(interfaces, list) else []
-    if "tarballs" not in data:
-        return parsed_ifaces, None
-    raw_tarballs = data.get("tarballs")
-    if not isinstance(raw_tarballs, list):
-        raise SystemExit(f"{caller}: registry owner response has malformed 'tarballs' field")
-    tarball_shas = {
-        str(item["sha"]).lower()
-        for item in raw_tarballs
-        if isinstance(item, dict) and isinstance(item.get("sha"), str) and item["sha"]
-    }
-    return parsed_ifaces, tarball_shas
+    owned = decode("OwnerAppResponse", data, caller)
+    interfaces = list(owned.get("interfaces") or [])
+    if "tarballs" not in owned:
+        return interfaces, None
+    tarball_shas = {str(item["sha"]).lower() for item in owned.get("tarballs") or [] if item.get("sha")}
+    return interfaces, tarball_shas

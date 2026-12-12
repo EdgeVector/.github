@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import json
 import os
@@ -13,6 +14,11 @@ import subprocess
 import sys
 import tempfile
 
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from lastdb_contract import decode_json  # noqa: E402
 from registry_verify import (
     fetch_signed_list,
     find_listed_sha,
@@ -214,14 +220,10 @@ def assert_homebrew_sees_next_target(
         )
         visible_sha: str | None = None
         if proc.returncode == 0 and proc.stdout.strip():
-            try:
-                entry = json.loads(proc.stdout)
-            except ValueError:
-                entry = None
-            if isinstance(entry, dict):
-                sha = entry.get("sha")
-                if isinstance(sha, str) and SHA40_RE.fullmatch(sha):
-                    visible_sha = sha
+            entry = decode_json("VersionedInterfaceListEntry", proc.stdout, CALLER)
+            sha = entry["sha"]
+            if isinstance(sha, str) and SHA40_RE.fullmatch(sha):
+                visible_sha = sha
         if visible_sha == target_sha:
             return
 
@@ -425,7 +427,21 @@ def publish_stable_release(
         if not proc.stderr.strip() and proc.stdout.strip():
             print(shared.redact(proc.stdout.strip()), file=sys.stderr, flush=True)
         raise SystemExit(f"{CALLER}: lastdb app publish --channel stable exited {proc.returncode}")
-    reply = json.loads(proc.stdout)
-    if reply.get("status") != "listed" or reply.get("app_id") != app_id or reply.get("channel") != "stable":
-        raise SystemExit(f"{CALLER}: registry reply did not confirm stable listing")
+    reply = decode_json("AppPublishJson", proc.stdout, CALLER)
+    if reply["status"] != "listed":
+        raise SystemExit(
+            f"{CALLER}: AppPublishJson status is {reply['status']!r}, expected 'listed'"
+        )
     return reply
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Homebrew qualification helpers for app-promote-stable."
+    )
+    parser.parse_args()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

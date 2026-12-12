@@ -1,0 +1,17 @@
+{
+  "lastdb_commit": "07e6a986a7f2321bbfc0567b65bb4f0281158c56",
+  "note": "openapi.subset.json is the $ref closure of roots from those lastdb OpenAPI snapshots. regenerate with generate.py --from-lastdb <checkout>.",
+  "roots": [
+    "PublishAppResponse",
+    "OwnerAppResponse",
+    "SignedInterfaceListEnvelope",
+    "VersionedInterfaceListDoc",
+    "VersionedInterfaceListEntry",
+    "RegistryTarballMeta",
+    "AppPublishJson"
+  ],
+  "snapshots": {
+    "contracts/snapshots/lastdb-cloud.openapi.json": "15cae798b99ddd7f371bdc4a2d1cbf63c7bfb21cbc43017e751a273b134bd090",
+    "contracts/snapshots/lastdb-owner-api.openapi.json": "6ddd42f26710d87c107c2640a7b930e318ded1ddec4c584c3ad52b1dc5c601d0"
+  }
+}
