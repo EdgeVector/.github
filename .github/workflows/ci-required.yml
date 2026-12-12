@@ -30,11 +30,12 @@ jobs:
               ast.parse(Path(name).read_text(), filename=name)
           PY
       - name: Install contract decode dependencies
-        run: |
-          bash lastdb_contract/install.sh
-          python3 -m pip install pyflakes==3.2.0
+        run: bash lastdb_contract/install.sh
       - name: Check OpenAPI subset and smoke app CI scripts
-        run: python3 lastdb_contract/generate.py --check --smoke
+        run: |
+          # GITHUB_PATH from install.sh applies on this next step; use the venv python.
+          python3 -m pip install pyflakes==3.2.0
+          python3 lastdb_contract/generate.py --check --smoke
 
       - name: Check shell syntax
         run: git ls-files -z '*.sh' | xargs -0 -r -n 1 bash -n
@@ -53,9 +54,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install via throwaway venv and smoke (no cloud calls)
+      - name: Install via throwaway venv
+        run: bash lastdb_contract/install.sh
+      - name: Smoke contract decode (no cloud calls)
         run: |
-          bash lastdb_contract/install.sh
+          # install.sh only prepends the venv on GITHUB_PATH for later steps.
           python3 -m pip install pyflakes==3.2.0
           python3 lastdb_contract/generate.py --check --smoke
 
