@@ -29,6 +29,13 @@ jobs:
           for name in filter(None, files):
               ast.parse(Path(name).read_text(), filename=name)
           PY
+      - name: Install contract decode dependencies
+        run: |
+          python3 -m pip install --user -r lastdb_contract/requirements.txt pyflakes==3.2.0
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Check OpenAPI subset and smoke app CI scripts
+        run: python3 lastdb_contract/generate.py --check --smoke
+
       - name: Check shell syntax
         run: git ls-files -z '*.sh' | xargs -0 -r -n 1 bash -n
       - name: Parse workflow and action YAML

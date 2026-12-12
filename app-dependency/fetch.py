@@ -19,8 +19,10 @@ import tempfile
 import urllib.error
 import urllib.request
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app-promote-stable"))
+_ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(_ROOT), str(_ROOT / "app-promote-stable")]
 
+from lastdb_contract import decode  # noqa: E402
 import registry_verify  # noqa: E402
 from semver_range import cmp_semver, parse_semver, semver_satisfies  # noqa: E402
 
@@ -131,9 +133,10 @@ def main() -> None:
     version, sha = entry["app_version"], entry.get("sha")
     if not isinstance(sha, str) or len(sha) != 40 or any(c not in "0123456789abcdef" for c in sha):
         fail(f"listing of {args.app_id} {version} has no valid source commit")
-    meta = (doc.get("tarballs") or {}).get(f"{args.app_id}@{sha}")
-    if not isinstance(meta, dict) or not isinstance(meta.get("sha256"), str) or type(meta.get("size")) is not int:
+    meta_raw = (doc.get("tarballs") or {}).get(f"{args.app_id}@{sha}")
+    if meta_raw is None:
         fail(f"signed list has no tarball metadata for {args.app_id}@{sha}")
+    meta = decode("RegistryTarballMeta", meta_raw, CALLER)
     if not 0 < meta["size"] <= MAX_TARBALL_BYTES:
         fail(f"signed tarball size {meta['size']} is out of bounds")
 

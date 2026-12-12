@@ -13,6 +13,8 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from lastdb_contract import decode_json  # noqa: E402
 from github_checks import (
     decode_publish_key,
     dev_environments_raw,
@@ -176,21 +178,14 @@ def mode_publish() -> None:
             if not proc.stderr.strip() and proc.stdout.strip():
                 print(redact(proc.stdout.strip()), file=sys.stderr, flush=True)
             raise SystemExit(f"{CALLER}: lastdb app publish exited {proc.returncode}")
-        reply = json.loads(proc.stdout)
-        if (
-            reply.get("status") != "listed"
-            or reply.get("app_id") != app_id
-            or reply.get("channel") != channel
-        ):
-            raise SystemExit(f"{CALLER}: registry reply did not confirm listed publication")
-        api_version = reply.get("api_version")
-        audience = reply.get("audience", "public")
+        reply = decode_json("AppPublishJson", proc.stdout, CALLER)
+        if reply["status"] != "listed":
+            raise SystemExit(f"{CALLER}: AppPublishJson status is {reply['status']!r}, expected 'listed'")
         set_output("published", "true")
         write_summary(
             f"### Published `{app_id}` `{version}` to `{env_name}` `{channel}`\n\n"
             f"- Commit: `{head_sha}`\n"
-            f"- App API version: `{api_version}`\n"
-            f"- Audience: `{audience}`\n"
+            f"- Audience: `{reply.get('audience') or 'public'}`\n"
             f"- LastDB CLI: `{lastdb_tag}`\n"
         )
     finally:

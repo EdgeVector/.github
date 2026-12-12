@@ -13,6 +13,8 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from lastdb_contract import decode_json  # noqa: E402
 from registry_verify import (
     fetch_signed_list,
     find_listed_sha,
@@ -214,14 +216,9 @@ def assert_homebrew_sees_next_target(
         )
         visible_sha: str | None = None
         if proc.returncode == 0 and proc.stdout.strip():
-            try:
-                entry = json.loads(proc.stdout)
-            except ValueError:
-                entry = None
-            if isinstance(entry, dict):
-                sha = entry.get("sha")
-                if isinstance(sha, str) and SHA40_RE.fullmatch(sha):
-                    visible_sha = sha
+            sha = decode_json("VersionedInterfaceListEntry", proc.stdout, CALLER).get("sha")
+            if isinstance(sha, str) and SHA40_RE.fullmatch(sha):
+                visible_sha = sha
         if visible_sha == target_sha:
             return
 
@@ -425,7 +422,7 @@ def publish_stable_release(
         if not proc.stderr.strip() and proc.stdout.strip():
             print(shared.redact(proc.stdout.strip()), file=sys.stderr, flush=True)
         raise SystemExit(f"{CALLER}: lastdb app publish --channel stable exited {proc.returncode}")
-    reply = json.loads(proc.stdout)
-    if reply.get("status") != "listed" or reply.get("app_id") != app_id or reply.get("channel") != "stable":
-        raise SystemExit(f"{CALLER}: registry reply did not confirm stable listing")
+    reply = decode_json("AppPublishJson", proc.stdout, CALLER)
+    if reply["status"] != "listed":
+        raise SystemExit(f"{CALLER}: AppPublishJson status is {reply['status']!r}, expected 'listed'")
     return reply

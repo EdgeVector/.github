@@ -11,10 +11,13 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import urllib.error
 import urllib.request
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from lastdb_contract import decode  # noqa: E402
 from semver_range import semver_satisfies
 
 CALLER = "app-promote-stable"
@@ -138,48 +141,37 @@ def _verify_ed25519_openssl(pub_raw: bytes, message: bytes, sig_bytes: bytes) ->
 
 
 def verify_signed_bundle(bundle: object, env_name: str, shared, channel: str = "stable") -> dict:
-    if not isinstance(bundle, dict):
-        raise SystemExit(f"{CALLER}: releases.signed.json bundle must be a JSON object")
-    payload_b64 = bundle.get("payload")
-    sig_env = bundle.get("signature")
-    if not isinstance(payload_b64, str) or not isinstance(sig_env, dict):
-        raise SystemExit(f"{CALLER}: malformed releases.signed.json bundle")
+    envelope = decode("SignedInterfaceListEnvelope", bundle, CALLER)
     try:
-        raw_payload = base64.b64decode(payload_b64, validate=True)
+        raw_payload = base64.b64decode(envelope["payload"], validate=True)
     except ValueError:
         raise SystemExit(f"{CALLER}: releases.signed.json payload is invalid base64") from None
-
     digest_hex = hashlib.sha256(raw_payload).hexdigest()
     pub_raw = _resolve_registry_list_key(env_name, shared)
     expected_key_id = hashlib.sha256(pub_raw).hexdigest()
-    if sig_env.get("alg") != "ed25519":
-        raise SystemExit(f"{CALLER}: unexpected releases.signed.json signature algorithm '{sig_env.get('alg')}'")
-    if sig_env.get("payload_sha256") != digest_hex:
+    sig_env = envelope["signature"]
+    if sig_env["alg"] != "ed25519":
+        raise SystemExit(f"{CALLER}: unexpected releases.signed.json signature algorithm '{sig_env['alg']}'")
+    if sig_env["payload_sha256"] != digest_hex:
         raise SystemExit(f"{CALLER}: releases.signed.json payload_sha256 digest mismatch")
-    if sig_env.get("key_id") != expected_key_id:
+    if sig_env["key_id"] != expected_key_id:
         raise SystemExit(f"{CALLER}: releases.signed.json key_id mismatch for '{env_name}'")
-    sig_b64 = sig_env.get("sig")
-    if not isinstance(sig_b64, str):
-        raise SystemExit(f"{CALLER}: releases.signed.json missing signature bytes")
     try:
-        sig_bytes = base64.b64decode(sig_b64, validate=True)
+        sig_bytes = base64.b64decode(sig_env["sig"], validate=True)
     except ValueError:
         raise SystemExit(f"{CALLER}: releases.signed.json signature is invalid base64") from None
     if len(sig_bytes) != 64:
         raise SystemExit(f"{CALLER}: releases.signed.json signature must be 64 bytes")
-
     _verify_ed25519_signature(pub_raw, digest_hex.encode("ascii"), sig_bytes)
-
     try:
-        doc = json.loads(raw_payload)
+        payload_doc = json.loads(raw_payload)
     except ValueError:
         raise SystemExit(f"{CALLER}: releases.signed.json payload is not valid JSON") from None
-    if not isinstance(doc, dict):
-        raise SystemExit(f"{CALLER}: releases.signed.json payload document must be a JSON object")
-    if type(doc.get("list_version")) is not int or doc.get("list_version") != 2:
-        raise SystemExit(f"{CALLER}: releases.signed.json unexpected list_version '{doc.get('list_version')}'")
-    if doc.get("channel") != channel:
-        raise SystemExit(f"{CALLER}: releases.signed.json unexpected channel '{doc.get('channel')}'")
+    doc = decode("VersionedInterfaceListDoc", payload_doc, CALLER)
+    if doc["list_version"] != 2:
+        raise SystemExit(f"{CALLER}: releases.signed.json unexpected list_version '{doc['list_version']}'")
+    if doc["channel"] != channel:
+        raise SystemExit(f"{CALLER}: releases.signed.json unexpected channel '{doc['channel']}'")
     if doc.get("environment") != env_name:
         raise SystemExit(
             f"{CALLER}: releases.signed.json environment '{doc.get('environment')}' != '{env_name}'"
