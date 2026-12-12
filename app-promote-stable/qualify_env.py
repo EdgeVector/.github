@@ -130,15 +130,20 @@ def _run_logged(
     return proc
 
 
-def _prepare_qual_session(lastdb_bin: str, env_name: str, shared) -> tuple[Path, dict[str, str]]:
+def apply_dev_registry_index_override(env: dict[str, str], env_name: str, shared) -> None:
+    """Map LASTDB_REGISTRY_INDEX_URL into LASTDB_REGISTRY_INDEX for DEV LastDB CLI calls."""
     registry_index_url = resolve_registry_index_url(env_name, shared)
-    env = clean_qual_env(lastdb_bin, env_name, shared)
     if (
         env_name == "dev"
         and os.environ.get("LASTDB_REGISTRY_INDEX_URL", "").strip()
         and not env.get("LASTDB_REGISTRY_INDEX", "").strip()
     ):
         env["LASTDB_REGISTRY_INDEX"] = registry_index_url
+
+
+def _prepare_qual_session(lastdb_bin: str, env_name: str, shared) -> tuple[Path, dict[str, str]]:
+    env = clean_qual_env(lastdb_bin, env_name, shared)
+    apply_dev_registry_index_override(env, env_name, shared)
     # Keep Unix socket paths well under macOS 104-byte sun_path limit.
     session_dir = Path(tempfile.mkdtemp(prefix="ldb-q-", dir="/tmp")).resolve()
     os.chmod(session_dir, 0o700)
@@ -197,6 +202,7 @@ def assert_homebrew_sees_next_target(
     empty_home = probe_dir / "home"
     empty_home.mkdir(mode=0o700)
     env = clean_qual_env(lastdb_bin, env_name, shared)
+    apply_dev_registry_index_override(env, env_name, shared)
     try:
         proc = _run_logged(
             [
