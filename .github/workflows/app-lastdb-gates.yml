@@ -113,7 +113,8 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$LASTDB_BIN:$PATH"
-          bash -lc "$SETUP_COMMAND"
+          # Non-login shell: keep setup-python / setup-bun PATH (macOS login shells prefer Homebrew).
+          bash -c "$SETUP_COMMAND"
       - name: Development gate command
         if: ${{ steps.lastdb.outputs.compatible == 'true' }}
         env:
@@ -127,7 +128,7 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$LASTDB_BIN:$PATH"
-          bash -lc "$GATE_COMMAND"
+          bash -c "$GATE_COMMAND"
 
   release:
     name: on LastDB stable
@@ -178,7 +179,8 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$LASTDB_BIN:$PATH"
-          bash -lc "$SETUP_COMMAND"
+          # Non-login shell: keep setup-python / setup-bun PATH (macOS login shells prefer Homebrew).
+          bash -c "$SETUP_COMMAND"
       - name: Release gate command
         if: ${{ steps.lastdb.outputs.compatible == 'true' }}
         env:
@@ -192,7 +194,7 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$LASTDB_BIN:$PATH"
-          bash -lc "$GATE_COMMAND"
+          bash -c "$GATE_COMMAND"
 
   required:
     name: ${{ inputs.required-job-name }}
