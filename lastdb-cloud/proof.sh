@@ -55,13 +55,18 @@ seed_json="$(curl -sS --unix-socket "$socket" -H 'X-LastDB-Client: lastdb-cloud-
 printf '%s\n' "$seed_json" | jq -e '.ok == true' > /dev/null \
   || fail "seed-system refused: $seed_json"
 
-jq -n '{type: "mutation", schema: "HarnessNote", key_value: {hash: "n1"},
-  record: {id: "n1", value: "written through the harness relay"},
-  mutation_type: "create", expected: {type: "absent"}}' > "$home.mutation.json"
-mutate_json="$("$cli" --data-dir "$home" --db harness-proof mutate --request-file "$home.mutation.json" --durable)" \
-  || fail "mutate failed"
-printf '%s\n' "$mutate_json" | jq -e '.written == 1' > /dev/null \
-  || fail "mutate JSON unexpected: $mutate_json"
+# App API write contract (mutate CLI is gone): WriteRequest with op create.
+jq -n --arg db "$db" '{mutations: [{
+  schema: "HarnessNote",
+  op: "create",
+  database: $db,
+  key: {hash: "n1"},
+  record: {id: "n1", value: "written through the harness relay"}
+}]}' > "$home.write.json"
+write_json="$("$cli" --data-dir "$home" write "$home.write.json")" \
+  || fail "write failed"
+printf '%s\n' "$write_json" | jq -e '.status == "applied" and .written == 1' > /dev/null \
+  || fail "write JSON unexpected: $write_json"
 
 # The node sends its spool to the relay on its own. Wait for it to drain.
 sent=""
