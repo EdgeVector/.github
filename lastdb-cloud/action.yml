@@ -2,8 +2,8 @@ name: LastDB Cloud for app CI
 description: Give an app's CI job a released LastDB and a relay to share through, a local relay on loopback by default or, opted in, the LastDB Cloud DEV relay (Apple silicon only, run on macos-15).
 inputs:
   channel:
-    description: "stable (the default) is the newest stable release, the one Homebrew installs: an app's CI gates on it. nightly is the newest nightly: run it in a second job that does not block (continue-on-error)."
-    default: stable
+    description: "nightly is the newest signed DEV nightly (development gate). stable is Homebrew stable (release gate; waits when the app's app_api_version is ahead)."
+    default: nightly
   target:
     description: "local (the default) starts a relay on 127.0.0.1 with no account and no secret. dev routes the job's nodes to LastDB Cloud DEV: each node enrolls a fresh DEV account with `lastdb cloud connect --dev`. dev refuses pull_request events."
     default: local
@@ -52,11 +52,13 @@ runs:
   steps:
     - name: Fetch and verify the released LastDB
       id: lastdb
-      uses: EdgeVector/.github/lastdb-node@720601b2043114e367c4174a13c51c92017d49b5
+      uses: EdgeVector/.github/lastdb-node@f0ddf250379d22883ab14d910cb595bc19076ac6
       with:
         channel: ${{ inputs.channel }}
         github-token: ${{ inputs.github-token }}
         start: "false"
+        # This action is used from non-app repos too; skip app_api_version compare.
+        required-app-api-version: skip-check
     - name: Set up the relay
       id: cloud
       shell: bash

@@ -1,0 +1,214 @@
+name: App LastDB gates
+
+# Reusable development + release gates for LastDB apps (Tom, 2026-12-15).
+# Development: newest signed DEV nightly — required for merges.
+# Release: Homebrew stable — waits neutrally when lastdb-app.json app_api_version
+# is ahead of stable's APP_API_VERSION ("waiting for stable: needs X, stable has Y").
+#
+# Call from an app repo with a thin workflow. Pass only app-specific inputs.
+# Pin by full commit SHA of EdgeVector/.github.
+on:
+  workflow_call:
+    inputs:
+      command:
+        description: "Shell command to run when the LastDB channel is compatible. LastDB is on PATH; LASTDB_BIN, LASTDB_CHANNEL, LASTDB_VERSION, LASTDB_TAG, LASTDB_REVISION, and LASTDB_COMPATIBLE are set."
+        required: true
+        type: string
+      setup-command:
+        description: "Optional shell command after LastDB is ready and before command (same env)."
+        required: false
+        type: string
+        default: ""
+      manifest:
+        description: "Path to lastdb-app.json (declares app_api_version)."
+        required: false
+        type: string
+        default: "lastdb-app.json"
+      start-node:
+        description: "true starts a fresh node; false only verifies programs (for lastdb dev)."
+        required: false
+        type: boolean
+        default: false
+      timeout-minutes:
+        description: "Per-channel job timeout."
+        required: false
+        type: number
+        default: 25
+      bun-version:
+        description: "If non-empty, install this Bun version before setup/command."
+        required: false
+        type: string
+        default: ""
+      python-version:
+        description: "If non-empty, install this Python version before setup/command."
+        required: false
+        type: string
+        default: ""
+      required-job-name:
+        description: "Name of the aggregate job that branch protection can require."
+        required: false
+        type: string
+        default: "lastdb-gates-required"
+      checkout-ref:
+        description: "Optional git ref to check out (default: the calling event SHA)."
+        required: false
+        type: string
+        default: ""
+    outputs:
+      development-result:
+        description: "Result of the nightly development gate job."
+        value: ${{ jobs.development.result }}
+      release-result:
+        description: "Result of the stable release gate job."
+        value: ${{ jobs.release.result }}
+      release-waiting:
+        description: "true when Homebrew stable is behind the app's app_api_version."
+        value: ${{ jobs.release.outputs.waiting }}
+      required-result:
+        description: "Result of the aggregate required job."
+        value: ${{ jobs.required.result }}
+
+permissions:
+  contents: read
+
+# Action pins match the dual-gate lastdb-node commit on this branch's base.
+env:
+  LASTDB_GITHUB_ACTIONS_SHA: f0ddf250379d22883ab14d910cb595bc19076ac6
+
+jobs:
+  development:
+    name: on LastDB nightly
+    runs-on: macos-15
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.checkout-ref || github.sha }}
+          persist-credentials: false
+      - if: ${{ inputs.python-version != '' }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python-version }}
+      - if: ${{ inputs.bun-version != '' }}
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ inputs.bun-version }}
+      - name: Fetch and verify the newest LastDB nightly
+        id: lastdb
+        uses: EdgeVector/.github/lastdb-node@f0ddf250379d22883ab14d910cb595bc19076ac6
+        with:
+          channel: nightly
+          start: ${{ inputs.start-node }}
+          manifest: ${{ inputs.manifest }}
+      - name: Setup
+        if: ${{ inputs.setup-command != '' && steps.lastdb.outputs.compatible == 'true' }}
+        env:
+          LASTDB_BIN: ${{ steps.lastdb.outputs.bin }}
+          LASTDB_CHANNEL: ${{ steps.lastdb.outputs.channel }}
+          LASTDB_VERSION: ${{ steps.lastdb.outputs.version }}
+          LASTDB_TAG: ${{ steps.lastdb.outputs.tag }}
+          LASTDB_REVISION: ${{ steps.lastdb.outputs.revision }}
+          LASTDB_COMPATIBLE: ${{ steps.lastdb.outputs.compatible }}
+          SETUP_COMMAND: ${{ inputs.setup-command }}
+        run: |
+          set -euo pipefail
+          export PATH="$LASTDB_BIN:$PATH"
+          bash -lc "$SETUP_COMMAND"
+      - name: Development gate command
+        if: ${{ steps.lastdb.outputs.compatible == 'true' }}
+        env:
+          LASTDB_BIN: ${{ steps.lastdb.outputs.bin }}
+          LASTDB_CHANNEL: ${{ steps.lastdb.outputs.channel }}
+          LASTDB_VERSION: ${{ steps.lastdb.outputs.version }}
+          LASTDB_TAG: ${{ steps.lastdb.outputs.tag }}
+          LASTDB_REVISION: ${{ steps.lastdb.outputs.revision }}
+          LASTDB_COMPATIBLE: ${{ steps.lastdb.outputs.compatible }}
+          GATE_COMMAND: ${{ inputs.command }}
+        run: |
+          set -euo pipefail
+          export PATH="$LASTDB_BIN:$PATH"
+          bash -lc "$GATE_COMMAND"
+
+  release:
+    name: on LastDB stable
+    runs-on: macos-15
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    # Compatible stable recipe failures must not fail the merge gate.
+    continue-on-error: true
+    outputs:
+      waiting: ${{ steps.lastdb.outputs.waiting }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.checkout-ref || github.sha }}
+          persist-credentials: false
+      - if: ${{ inputs.python-version != '' }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python-version }}
+      - if: ${{ inputs.bun-version != '' }}
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ inputs.bun-version }}
+      - name: Fetch and verify Homebrew stable LastDB
+        id: lastdb
+        uses: EdgeVector/.github/lastdb-node@f0ddf250379d22883ab14d910cb595bc19076ac6
+        with:
+          channel: stable
+          start: ${{ inputs.start-node }}
+          manifest: ${{ inputs.manifest }}
+      - name: Waiting for Homebrew stable
+        if: ${{ steps.lastdb.outputs.compatible != 'true' }}
+        env:
+          MESSAGE: ${{ steps.lastdb.outputs.waiting-message }}
+        run: |
+          set -euo pipefail
+          echo "$MESSAGE"
+          echo "::notice title=LastDB stable::$MESSAGE"
+      - name: Setup
+        if: ${{ inputs.setup-command != '' && steps.lastdb.outputs.compatible == 'true' }}
+        env:
+          LASTDB_BIN: ${{ steps.lastdb.outputs.bin }}
+          LASTDB_CHANNEL: ${{ steps.lastdb.outputs.channel }}
+          LASTDB_VERSION: ${{ steps.lastdb.outputs.version }}
+          LASTDB_TAG: ${{ steps.lastdb.outputs.tag }}
+          LASTDB_REVISION: ${{ steps.lastdb.outputs.revision }}
+          LASTDB_COMPATIBLE: ${{ steps.lastdb.outputs.compatible }}
+          SETUP_COMMAND: ${{ inputs.setup-command }}
+        run: |
+          set -euo pipefail
+          export PATH="$LASTDB_BIN:$PATH"
+          bash -lc "$SETUP_COMMAND"
+      - name: Release gate command
+        if: ${{ steps.lastdb.outputs.compatible == 'true' }}
+        env:
+          LASTDB_BIN: ${{ steps.lastdb.outputs.bin }}
+          LASTDB_CHANNEL: ${{ steps.lastdb.outputs.channel }}
+          LASTDB_VERSION: ${{ steps.lastdb.outputs.version }}
+          LASTDB_TAG: ${{ steps.lastdb.outputs.tag }}
+          LASTDB_REVISION: ${{ steps.lastdb.outputs.revision }}
+          LASTDB_COMPATIBLE: ${{ steps.lastdb.outputs.compatible }}
+          GATE_COMMAND: ${{ inputs.command }}
+        run: |
+          set -euo pipefail
+          export PATH="$LASTDB_BIN:$PATH"
+          bash -lc "$GATE_COMMAND"
+
+  required:
+    name: ${{ inputs.required-job-name }}
+    needs: [development, release]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require the development gate
+        env:
+          DEVELOPMENT: ${{ needs.development.result }}
+          RELEASE: ${{ needs.release.result }}
+        run: |
+          set -euo pipefail
+          echo "development=$DEVELOPMENT release=$RELEASE"
+          test "$DEVELOPMENT" = success
+          # release is continue-on-error; success or failure both leave the merge gate green.
+          # A waiting stable lane reports success.
+          test "$RELEASE" = success -o "$RELEASE" = failure
