@@ -27,9 +27,11 @@ for _ in $(seq 1 120); do
 done
 
 db="$("$cli" --data-dir "$home" db create harness-proof --json | jq -er .id)"
+# App API 5 SchemaRecordKeys is primary only; an alternates member is refused
+# (jq -e exit 4 on seed-system). Stable may still accept {}. Never send it.
 jq -n '{isolated_copy: true, schema: {source: "system_seed", name: "HarnessNote",
   descriptive_name: "HarnessNote", schema_type: "Hash",
-  record_keys: {primary: {kind: "hash"}, alternates: {}},
+  record_keys: {primary: {kind: "hash"}},
   fields: ["id", "value"], field_types: {id: "String", value: "String"},
   field_descriptions: {id: "Harness proof note id", value: "Harness proof note value"},
   field_versions: {id: 1, value: 1}}}' > "$home.schema.json"
