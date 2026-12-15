@@ -1,9 +1,9 @@
 name: Start a LastDB node
-description: Download a released LastDB (the newest stable by default, or the newest nightly; Apple silicon only, run on macos-15), verify it, and start it on a fresh empty home for an app's CI job.
+description: Download a released LastDB (newest signed DEV nightly for the development gate, or Homebrew stable for the release gate; Apple silicon only, run on macos-15), verify it, compare app_api_version, and optionally start it on a fresh empty home.
 inputs:
   channel:
-    description: "stable is the newest stable release, the one Homebrew installs: an app's CI gates on it. nightly is the newest nightly: run it in a second job that does not block (continue-on-error)."
-    default: stable
+    description: "nightly is the newest signed DEV nightly (development gate; required for merges). stable is Homebrew stable (release gate; waits neutrally when the app's app_api_version is ahead)."
+    default: nightly
   github-token:
     description: Token that reads the releases of EdgeVector/lastdb and EdgeVector/homebrew-lastdb.
     default: ${{ github.token }}
@@ -13,9 +13,15 @@ inputs:
   start-seconds:
     description: Seconds to wait for the node to report health.
     default: "120"
+  manifest:
+    description: "Path to lastdb-app.json. Its app_api_version is the app's required app API plane. Empty skips the compatibility check."
+    default: "lastdb-app.json"
+  required-app-api-version:
+    description: "Optional override for the required app API plane. Empty reads manifest. Set to skip-check to disable the check."
+    default: ""
 outputs:
   socket:
-    description: Owner socket of the node. Also exported as LASTDB_SOCKET_PATH. Empty when start is false.
+    description: Owner socket of the node. Also exported as LASTDB_SOCKET_PATH. Empty when start is false or when waiting for stable.
     value: ${{ steps.start.outputs.socket }}
   home:
     description: The node's fresh home directory.
@@ -54,8 +60,23 @@ outputs:
     description: LastDB source commit of the release.
     value: ${{ steps.start.outputs.revision }}
   api-version:
-    description: API version the running node reports.
+    description: Owner API version the running node reports. Empty when start is false.
     value: ${{ steps.start.outputs.api-version }}
+  compatible:
+    description: "true when the release serves the app's app_api_version (or no requirement was declared). false on stable when waiting."
+    value: ${{ steps.start.outputs.compatible }}
+  app-api-version:
+    description: App API plane served by the downloaded release.
+    value: ${{ steps.start.outputs.app-api-version }}
+  required-app-api-version:
+    description: App API plane declared by the app (from the manifest or override).
+    value: ${{ steps.start.outputs.required-app-api-version }}
+  waiting:
+    description: "true when channel is stable and the release is behind the app's app_api_version."
+    value: ${{ steps.start.outputs.waiting }}
+  waiting-message:
+    description: Neutral waiting message when waiting is true.
+    value: ${{ steps.start.outputs.waiting-message }}
 runs:
   using: composite
   steps:
@@ -67,4 +88,6 @@ runs:
         CHANNEL: ${{ inputs.channel }}
         START: ${{ inputs.start }}
         START_SECONDS: ${{ inputs.start-seconds }}
+        MANIFEST: ${{ inputs.manifest }}
+        REQUIRED_APP_API_VERSION: ${{ inputs.required-app-api-version }}
       run: bash "$GITHUB_ACTION_PATH/start.sh"
