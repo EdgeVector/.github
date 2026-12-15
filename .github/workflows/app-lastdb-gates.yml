@@ -73,7 +73,7 @@ permissions:
 
 # Action pins match the dual-gate lastdb-node commit on this branch's base.
 env:
-  LASTDB_GITHUB_ACTIONS_SHA: f0ddf250379d22883ab14d910cb595bc19076ac6
+  LASTDB_GITHUB_ACTIONS_SHA: 0ee9df6567f32eee6f008ee7e2c892c7517f7122
 
 jobs:
   development:
@@ -95,7 +95,7 @@ jobs:
           bun-version: ${{ inputs.bun-version }}
       - name: Fetch and verify the newest LastDB nightly
         id: lastdb
-        uses: EdgeVector/.github/lastdb-node@f0ddf250379d22883ab14d910cb595bc19076ac6
+        uses: EdgeVector/.github/lastdb-node@0ee9df6567f32eee6f008ee7e2c892c7517f7122
         with:
           channel: nightly
           start: ${{ inputs.start-node }}
@@ -152,7 +152,7 @@ jobs:
           bun-version: ${{ inputs.bun-version }}
       - name: Fetch and verify Homebrew stable LastDB
         id: lastdb
-        uses: EdgeVector/.github/lastdb-node@f0ddf250379d22883ab14d910cb595bc19076ac6
+        uses: EdgeVector/.github/lastdb-node@0ee9df6567f32eee6f008ee7e2c892c7517f7122
         with:
           channel: stable
           start: ${{ inputs.start-node }}

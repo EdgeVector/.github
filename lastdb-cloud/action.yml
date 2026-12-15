@@ -52,7 +52,7 @@ runs:
   steps:
     - name: Fetch and verify the released LastDB
       id: lastdb
-      uses: EdgeVector/.github/lastdb-node@f0ddf250379d22883ab14d910cb595bc19076ac6
+      uses: EdgeVector/.github/lastdb-node@0ee9df6567f32eee6f008ee7e2c892c7517f7122
       with:
         channel: ${{ inputs.channel }}
         github-token: ${{ inputs.github-token }}
