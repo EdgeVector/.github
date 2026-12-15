@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Start a released LastDB on a fresh empty home. CHANNEL picks the release:
-#   stable   the newest stable release, the one Homebrew installs. An app's CI gates on it.
-#   nightly  the newest nightly. An app's CI runs it as a warning that does not block.
-# Tom, 2026-12-07: LastDB keeps a contract and an app proves itself on a released LastDB
-# in its own repository; stable is the gate and the nightly is a warning. That replaces
-# the rule of 2026-11-03 that app CI always runs the latest nightly. Never a pinned one.
+#   nightly  the newest signed DEV nightly. Development gate: required for merges.
+#   stable   Homebrew stable. Release gate: waits neutrally when the app's
+#            app_api_version is ahead of what stable serves (Tom, 2026-12-15).
+# Never a pinned release. When the app declares app_api_version in lastdb-app.json,
+# this script compares it with the release's APP_API_VERSION from source. A stable
+# mismatch prints "waiting for stable: needs X, stable has Y", sets compatible=false,
+# and exits 0 without starting the node. A nightly mismatch fails the development gate.
 # The node holds generated data only. It runs until the job ends; a caller that wants a
 # clean stop sends SIGTERM to the pid output.
 set -euo pipefail
@@ -85,6 +87,36 @@ fi
   printf 'tag=%s\nrevision=%s\nversion=%s\nsha256=%s\nlastdbd-sha256=%s\n' \
     "$tag" "$revision" "$version" "$archive_sum" "$have"
 } >> "$GITHUB_OUTPUT"
+
+# Compare the release's APP_API_VERSION with the app's declared app_api_version.
+compat_args=(
+  --channel "$CHANNEL"
+  --revision "$revision"
+  --version "$version"
+  --tag "$tag"
+)
+case "${REQUIRED_APP_API_VERSION:-}" in
+  skip-check | skip)
+    compat_args+=(--manifest "")
+    ;;
+  '')
+    compat_args+=(--manifest "${MANIFEST:-lastdb-app.json}")
+    ;;
+  *)
+    compat_args+=(--manifest "" --required-app-api "$REQUIRED_APP_API_VERSION")
+    ;;
+esac
+python3 "$GITHUB_ACTION_PATH/../app-api-compat/compat.py" "${compat_args[@]}"
+# Re-read compatible from GITHUB_OUTPUT (compat.py appended it).
+compatible="$(grep -E '^compatible=' "$GITHUB_OUTPUT" | tail -n1 | cut -d= -f2-)"
+if [ "$compatible" != true ]; then
+  # Release gate wait: programs are on disk for inspection, but do not start a node
+  # and do not put them on PATH so later ungated steps cannot bind an old API by accident.
+  printf 'LastDB %s waiting: %s at %s (app API behind the app declaration)\n' \
+    "$CHANNEL" "$tag" "$revision" | tee -a "$GITHUB_STEP_SUMMARY"
+  exit 0
+fi
+
 # The verified programs go on PATH for the later steps of the job, so `lastdb dev up` finds
 # `lastdb` and the `lastdbd` next to it. Callers that start their own node use `start: "false"`.
 echo "$root/bin" >> "$GITHUB_PATH"

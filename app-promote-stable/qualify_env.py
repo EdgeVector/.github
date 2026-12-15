@@ -21,6 +21,20 @@ from registry_verify import (
     resolve_registry_index_url,
 )
 
+
+def _load_compat():
+    path = Path(__file__).resolve().parent.parent / "app-api-compat" / "compat.py"
+    spec = importlib.util.spec_from_file_location("app_api_compat_compat", path)
+    if spec is None or spec.loader is None:
+        raise SystemExit(f"app-promote-stable: missing {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+COMPAT = _load_compat()
+WaitingForStable = COMPAT.WaitingForStable
+
 CALLER = "app-promote-stable"
 SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 SHA64_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -165,7 +179,7 @@ def _prepare_qual_session(lastdb_bin: str, env_name: str, shared) -> tuple[Path,
     return session_dir, env
 
 
-def _blocked_homebrew_app_api_message(
+def _blocked_homebrew_app_api(
     env_name: str,
     app_id: str,
     target_sha: str,
@@ -173,15 +187,16 @@ def _blocked_homebrew_app_api_message(
     hb_version: str,
     visible_sha: str | None,
     detail: str,
-) -> str:
-    return (
-        f"{CALLER}: Homebrew stable LastDB `{hb_version}` cannot qualify '{app_id}' for "
-        f"app API {app_api_version}. Promote target `{target_sha}` is listed on "
-        f"`{env_name}` next/api/{app_api_version}; this Homebrew binary resolves "
-        f"{('`' + visible_sha + '`') if visible_sha else 'no matching next listing'} "
-        f"instead ({detail}). Promoting to stable cannot proceed until a Homebrew "
-        f"stable LastDB release serves app API {app_api_version}."
+    stable_has: int | None = None,
+) -> WaitingForStable:
+    """Stable cannot serve this app API plane: neutral wait, not a hard failure."""
+    has: int | str = stable_has if isinstance(stable_has, int) else f"not {app_api_version}"
+    visible = f"visible `{visible_sha}`" if visible_sha else "no matching next listing"
+    extra = (
+        f"Homebrew `{hb_version}` cannot qualify '{app_id}' on `{env_name}` "
+        f"next/api/{app_api_version} (target `{target_sha[:12]}`; {visible}; {detail})"
     )
+    return WaitingForStable(app_api_version, has, extra)
 
 
 def assert_homebrew_sees_next_target(
@@ -236,10 +251,8 @@ def assert_homebrew_sees_next_target(
                 detail = (
                     f"{detail}; signed next/api/{app_api_version} has the promote target"
                 )
-            raise SystemExit(
-                _blocked_homebrew_app_api_message(
-                    env_name, app_id, target_sha, app_api_version, hb_version, None, detail
-                )
+            raise _blocked_homebrew_app_api(
+                env_name, app_id, target_sha, app_api_version, hb_version, None, detail
             )
         detail = f"Homebrew `app list` next sha `{visible_sha}`"
         if signed_target == target_sha and visible_sha != target_sha:
@@ -247,10 +260,8 @@ def assert_homebrew_sees_next_target(
                 f"; signed next/api/{app_api_version} has `{target_sha}` "
                 "(Homebrew stable is reading a different app API catalogue)"
             )
-        raise SystemExit(
-            _blocked_homebrew_app_api_message(
-                env_name, app_id, target_sha, app_api_version, hb_version, visible_sha, detail
-            )
+        raise _blocked_homebrew_app_api(
+            env_name, app_id, target_sha, app_api_version, hb_version, visible_sha, detail
         )
     finally:
         shutil.rmtree(probe_dir, ignore_errors=True)
@@ -332,16 +343,14 @@ def qualify_public(
             raise SystemExit(f"{CALLER}: expected state 'current', got '{entry.get('state')}'")
         installed = entry.get("installed_release")
         if installed != target_sha:
-            raise SystemExit(
-                _blocked_homebrew_app_api_message(
-                    env_name,
-                    app_id,
-                    target_sha,
-                    app_api_version,
-                    hb_version,
-                    installed if isinstance(installed, str) else None,
-                    "post-install status sha mismatch",
-                )
+            raise _blocked_homebrew_app_api(
+                env_name,
+                app_id,
+                target_sha,
+                app_api_version,
+                hb_version,
+                installed if isinstance(installed, str) else None,
+                "post-install status sha mismatch",
             )
         if entry.get("probe") is not None:
             raise SystemExit(f"{CALLER}: probe reported failure: {entry.get('probe')}")
@@ -378,6 +387,13 @@ def qualify_private(
         if proc.returncode != 0:
             if not proc.stderr.strip() and proc.stdout.strip():
                 print(shared.redact(proc.stdout.strip()), file=sys.stderr, flush=True)
+            blob = f"{proc.stderr}\n{proc.stdout}".lower()
+            if "version_mismatch" in blob or "app_api" in blob or "app api" in blob:
+                raise WaitingForStable(
+                    app_api_version,
+                    f"not {app_api_version}",
+                    f"Homebrew `{hb_version}` lastdb dev check exit {proc.returncode}",
+                )
             raise SystemExit(
                 f"{CALLER}: Homebrew stable 'lastdb dev check' failed for '{app_id}' "
                 f"(exit {proc.returncode}; Homebrew `{hb_version}` must serve app API "

@@ -1,0 +1,118 @@
+name: App publish
+
+# Reusable next publish + Homebrew-stable qualification/promotion for LastDB apps
+# (Tom, 2026-12-15). Promotion is the release gate: when Homebrew stable's
+# APP_API_VERSION is behind lastdb-app.json app_api_version, app-promote-stable
+# reports "waiting for stable: needs X, stable has Y" and succeeds without
+# promoting. Pin by full commit SHA of EdgeVector/.github.
+on:
+  workflow_call:
+    inputs:
+      manifest:
+        description: "Path to lastdb-app.json."
+        required: false
+        type: string
+        default: "lastdb-app.json"
+      skip-if-unchanged:
+        description: "Skip a channel when the manifest version is already listed."
+        required: false
+        type: boolean
+        default: true
+      require-main-tip:
+        description: "Skip when HEAD is no longer the tip of main."
+        required: false
+        type: boolean
+        default: true
+      require-check-name:
+        description: "Optional check-run name that must have succeeded on HEAD."
+        required: false
+        type: string
+        default: ""
+      publish-next:
+        description: "Publish the manifest version to the next channel."
+        required: false
+        type: boolean
+        default: true
+      promote-stable:
+        description: "Qualify on Homebrew stable and promote to the stable channel."
+        required: false
+        type: boolean
+        default: true
+      checkout-ref:
+        description: "Git ref to publish (workflow_run head SHA or github.sha)."
+        required: false
+        type: string
+        default: ""
+    secrets:
+      publish-key:
+        description: "Delegated LASTDB_PUBLISH_KEY (lastdb_pub_v1_...)."
+        required: true
+      source-app-id:
+        description: "Optional GitHub App ID for private EdgeVector source clones."
+        required: false
+      source-app-private-key:
+        description: "Optional GitHub App PEM paired with source-app-id."
+        required: false
+      source-token:
+        description: "Optional PAT for private EdgeVector source clones."
+        required: false
+    outputs:
+      promoted:
+        description: "true when promote-stable published to stable."
+        value: ${{ jobs.promote-stable.outputs.promoted }}
+      waiting:
+        description: "true when promote-stable is waiting for Homebrew stable."
+        value: ${{ jobs.promote-stable.outputs.waiting }}
+
+permissions:
+  contents: read
+  checks: read
+  actions: read
+
+jobs:
+  publish-next:
+    name: Publish to next
+    if: ${{ inputs.publish-next }}
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.checkout-ref || github.sha }}
+          persist-credentials: false
+      - uses: EdgeVector/.github/app-publish@0ee9df6567f32eee6f008ee7e2c892c7517f7122
+        with:
+          manifest: ${{ inputs.manifest }}
+          channel: next
+          publish-key: ${{ secrets.publish-key }}
+          skip-if-unchanged: ${{ inputs.skip-if-unchanged }}
+          require-main-tip: ${{ inputs.require-main-tip }}
+          require-check-name: ${{ inputs.require-check-name }}
+
+  promote-stable:
+    name: Qualify on Homebrew stable and promote
+    needs: publish-next
+    # Promote after a successful next publish, or alone when publish-next is off.
+    if: ${{ always() && inputs.promote-stable && ((inputs.publish-next && needs.publish-next.result == 'success') || (!inputs.publish-next && needs.publish-next.result == 'skipped')) }}
+    runs-on: macos-15
+    timeout-minutes: 25
+    outputs:
+      promoted: ${{ steps.promote.outputs.promoted }}
+      waiting: ${{ steps.promote.outputs.waiting }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.checkout-ref || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: promote
+        uses: EdgeVector/.github/app-promote-stable@0ee9df6567f32eee6f008ee7e2c892c7517f7122
+        with:
+          manifest: ${{ inputs.manifest }}
+          publish-key: ${{ secrets.publish-key }}
+          skip-if-unchanged: ${{ inputs.skip-if-unchanged }}
+          require-main-tip: ${{ inputs.require-main-tip }}
+          require-check-name: ${{ inputs.require-check-name }}
+          source-app-id: ${{ secrets.source-app-id }}
+          source-app-private-key: ${{ secrets.source-app-private-key }}
+          source-token: ${{ secrets.source-token }}

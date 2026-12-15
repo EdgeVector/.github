@@ -42,7 +42,7 @@ inputs:
     default: ""
 outputs:
   promoted:
-    description: "true when the app was qualified on Homebrew stable LastDB and published to stable, false when skipped."
+    description: "true when the app was qualified on Homebrew stable LastDB and published to stable, false when skipped or waiting."
     value: ${{ steps.promote.outputs.promoted || 'false' }}
   app-id:
     description: "Checked or promoted app_id."
@@ -59,6 +59,12 @@ outputs:
   homebrew-lastdb-version:
     description: "Released Homebrew stable LastDB version used for qualification."
     value: ${{ steps.homebrew.outputs.version || '' }}
+  waiting:
+    description: "true when Homebrew stable is behind the app's app_api_version; job succeeds without promoting."
+    value: ${{ steps.check.outputs.waiting || steps.promote.outputs.waiting || 'false' }}
+  waiting-message:
+    description: "Neutral waiting message when waiting is true."
+    value: ${{ steps.check.outputs.waiting_message || steps.promote.outputs.waiting_message || '' }}
 runs:
   using: composite
   steps:

@@ -2,10 +2,17 @@
 
 Qualifies a `next`-listed LastDB app release against the **released Homebrew `stable` LastDB** binary (`edgevector/lastdb/lastdb`) and automatically promotes that exact commit to the `stable` registry channel using a delegated `LASTDB_PUBLISH_KEY` secret.
 
+This is the **release gate**. It does not block merges. The development gate is the
+app's product CI against the newest signed DEV nightly (`lastdb-node` with
+`channel: nightly`). When Homebrew stable's `APP_API_VERSION` is behind the
+manifest's `app_api_version`, this action reports
+`waiting for stable: needs X, stable has Y`, exits successfully without
+promoting, and retries on the next main run once stable catches up.
+
 ## What it does
 
 1. **Fast pre-check (before installing Homebrew LastDB):**
-   - Requires `lastdb-app.json` to declare a positive integer `app_api_version` (strict contracts; no old-format default).
+   - Requires `lastdb-app.json` to declare a positive integer `app_api_version` (strict contracts; no old-format default). That field is the app's required app API plane; no separate minimum-version field is added.
    - Verifies `HEAD` is still the current tip of `main` (when `require-main-tip: "true"`).
    - Verifies an optional upstream check-run succeeded on `HEAD` (when `require-check-name` is set).
    - Queries `GET <registry_api>/v1/apps/<app_id>` with `LASTDB_PUBLISH_KEY`:
@@ -13,6 +20,7 @@ Qualifies a `next`-listed LastDB app release against the **released Homebrew `st
      - Resolves the exact `next`-listed commit (`target_sha`) for `version` and verifies it is an ancestor of `HEAD` (`actions/checkout` must pass `fetch-depth: 0`).
    - For public apps, confirms that same `target_sha` is the signed `next/api/<app_api_version>` listing.
    - Checks the live `stable/api/<app_api_version>` signed catalogue to confirm every declared dependency range in `dependencies` is already satisfied on that app API plane.
+   - Compares Homebrew stable's `APP_API_VERSION` (from the release's source) with the manifest. When stable is behind, writes the waiting notice and skips with success.
 2. **Qualifies on released Homebrew `stable` LastDB (`macos-15`):**
    - Installs `edgevector/lastdb/lastdb` from Homebrew and verifies it is a non-nightly stable release.
    - **Public apps:** before installing, runs `lastdb app list <app> --channel next --json` with that Homebrew binary. A LastDB node reads only `<channel>/api/<APP_API_VERSION>/`. If Homebrew resolves a different next SHA than `target_sha` (or none), the action fails immediately and states that promotion cannot proceed until Homebrew stable LastDB serves the manifest's `app_api_version`. Otherwise it boots an isolated `lastdb dev up` session, installs the signed `next` listing (`lastdb app install <app> --channel next --accept-install`, approving only declared dependency plans), verifies `lastdb app status <app> --check --json` reports `state == "current"` and `installed_release == target_sha`, and deletes the session.

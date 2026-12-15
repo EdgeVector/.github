@@ -1,7 +1,8 @@
 name: LastDB Cloud harness proof
 
 # Proves the lastdb-cloud action on the released LastDB: the action starts the local relay,
-# and a released node syncs one real record through it. Stable is the gate; the nightly warns.
+# and a released node syncs one real record through it.
+# Both channels are required. proof.sh selects lastdb write (nightly) or mutate (stable 0.23).
 on:
   pull_request:
     paths:
@@ -24,7 +25,6 @@ jobs:
     name: harness on LastDB ${{ matrix.channel }}
     runs-on: macos-15
     timeout-minutes: 15
-    continue-on-error: ${{ matrix.channel == 'nightly' }}
     strategy:
       fail-fast: false
       matrix:

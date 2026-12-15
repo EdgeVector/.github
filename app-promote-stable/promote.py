@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,20 @@ from registry_verify import (
     resolve_registry_index_url,
     verify_stable_dependencies,
 )
+
+
+def _load_compat():
+    path = Path(__file__).resolve().parent.parent / "app-api-compat" / "compat.py"
+    spec = importlib.util.spec_from_file_location("app_api_compat_compat", path)
+    if spec is None or spec.loader is None:
+        raise SystemExit(f"app-promote-stable: missing {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+COMPAT = _load_compat()
+WaitingForStable = COMPAT.WaitingForStable
 
 SHARED = load_shared_checks()
 CALLER = "app-promote-stable"
@@ -195,11 +210,37 @@ def mode_check() -> None:
         require_next_listing_sha(
             env_name, app_id, version, target_sha, app_api_version, SHARED
         )
+
+    # Release gate: Homebrew stable must serve this exact app API plane. When it
+    # lags (stable cuts held until move day), skip as a neutral success before
+    # installing Homebrew or checking stable/api/<n> dependency catalogues.
+    try:
+        stable_api, stable_ver, stable_tag = COMPAT.homebrew_stable_app_api()
+    except SystemExit as exc:
+        SHARED.write_summary(f"{CALLER}: could not resolve Homebrew stable app API ({exc})")
+        raise
+    if stable_api != app_api_version:
+        msg = COMPAT.waiting_message(
+            app_api_version, stable_api, f"Homebrew {stable_tag} / {stable_ver}"
+        )
+        SHARED.write_summary(
+            f"### Waiting for Homebrew stable\n\n`{msg}`\n\n"
+            f"`{app_id}` `{version}` stays on `{env_name}` `next` until stable "
+            f"serves app API `{app_api_version}`; promotion will retry automatically."
+        )
+        print(f"::notice title=LastDB stable::{msg}", flush=True)
+        SHARED.set_output("target_sha", target_sha)
+        SHARED.set_output("should_promote", "false")
+        SHARED.set_output("waiting", "true")
+        SHARED.set_output("waiting_message", msg)
+        return
+
     verify_stable_dependencies(
         env_name, app_id, version, t_deps, SHARED, app_api_version
     )
     SHARED.set_output("target_sha", target_sha)
     SHARED.set_output("should_promote", "true")
+    SHARED.set_output("waiting", "false")
 
 
 def mode_promote() -> None:
@@ -267,6 +308,15 @@ def mode_promote() -> None:
             f"- Qualification: {qual_note}\n"
             f"- Verified `{env_name}` `stable/api/{app_api_version}` dependencies: {dep_note}\n"
         )
+    except WaitingForStable as waiting:
+        SHARED.set_output("promoted", "false")
+        SHARED.set_output("waiting", "true")
+        SHARED.set_output("waiting_message", str(waiting))
+        SHARED.write_summary(
+            f"### Waiting for Homebrew stable\n\n`{waiting}`\n\n"
+            "Promotion skipped as a neutral success; it retries when stable catches up."
+        )
+        print(f"::notice title=LastDB stable::{waiting}", flush=True)
     finally:
         if worktree_added:
             subprocess.run(["git", "worktree", "remove", "--force", str(wt)], check=False, timeout=30)
@@ -277,7 +327,15 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=("check", "promote"), required=True)
     args = parser.parse_args()
-    mode_check() if args.mode == "check" else mode_promote()
+    try:
+        mode_check() if args.mode == "check" else mode_promote()
+    except WaitingForStable as waiting:
+        SHARED.set_output("should_promote", "false")
+        SHARED.set_output("promoted", "false")
+        SHARED.set_output("waiting", "true")
+        SHARED.set_output("waiting_message", str(waiting))
+        SHARED.write_summary(f"### Waiting for Homebrew stable\n\n`{waiting}`")
+        print(f"::notice title=LastDB stable::{waiting}", flush=True)
     return 0
 
 
