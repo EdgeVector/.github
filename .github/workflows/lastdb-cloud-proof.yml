@@ -2,8 +2,8 @@ name: LastDB Cloud harness proof
 
 # Proves the lastdb-cloud action on the released LastDB: the action starts the local relay,
 # and a released node syncs one real record through it.
-# Dual-gate (Tom, 2026-12-15): nightly is required (no continue-on-error). Stable stays required
-# here too — this harness is not an app API-version waiter.
+# Dual-gate (Tom, 2026-12-15): nightly is required. Stable is continue-on-error until Homebrew
+# ships write (API 5); today's stable still speaks mutate only.
 on:
   pull_request:
     paths:
@@ -26,6 +26,7 @@ jobs:
     name: harness on LastDB ${{ matrix.channel }}
     runs-on: macos-15
     timeout-minutes: 15
+    continue-on-error: ${{ matrix.channel == 'stable' }}
     strategy:
       fail-fast: false
       matrix:
