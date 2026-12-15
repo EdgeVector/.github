@@ -110,6 +110,8 @@ jobs:
           LASTDB_REVISION: ${{ steps.lastdb.outputs.revision }}
           LASTDB_COMPATIBLE: ${{ steps.lastdb.outputs.compatible }}
           SETUP_COMMAND: ${{ inputs.setup-command }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           export PATH="$LASTDB_BIN:$PATH"
@@ -125,6 +127,8 @@ jobs:
           LASTDB_REVISION: ${{ steps.lastdb.outputs.revision }}
           LASTDB_COMPATIBLE: ${{ steps.lastdb.outputs.compatible }}
           GATE_COMMAND: ${{ inputs.command }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           export PATH="$LASTDB_BIN:$PATH"
@@ -177,6 +181,8 @@ jobs:
           LASTDB_REVISION: ${{ steps.lastdb.outputs.revision }}
           LASTDB_COMPATIBLE: ${{ steps.lastdb.outputs.compatible }}
           SETUP_COMMAND: ${{ inputs.setup-command }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           export PATH="$LASTDB_BIN:$PATH"
@@ -192,6 +198,8 @@ jobs:
           LASTDB_REVISION: ${{ steps.lastdb.outputs.revision }}
           LASTDB_COMPATIBLE: ${{ steps.lastdb.outputs.compatible }}
           GATE_COMMAND: ${{ inputs.command }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           export PATH="$LASTDB_BIN:$PATH"
