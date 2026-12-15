@@ -36,9 +36,9 @@ done
 create_json="$("$cli" --data-dir "$home" db create harness-proof --json)" || fail "db create failed"
 db="$(printf '%s\n' "$create_json" | jq -er '.id')" || fail "db create JSON missing .id: $create_json"
 
-# App API 5: SchemaRecordKeys is primary only (no alternates). Match lastdb dev proof shape.
+# App API 5: SchemaRecordKeys is primary only (no alternates). No `source` on the body
+# (unknown_fields on nightly-20261215-a31034580). Match people share_node seed shape.
 jq -n '{isolated_copy: true, schema: {
-  source: "system_seed",
   name: "HarnessNote",
   descriptive_name: "HarnessNote",
   purpose_statement: "Harness proof note.",
