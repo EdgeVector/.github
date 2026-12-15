@@ -134,7 +134,8 @@ jobs:
     name: on LastDB stable
     runs-on: macos-15
     timeout-minutes: ${{ inputs.timeout-minutes }}
-    # Compatible stable recipe failures must not fail the merge gate.
+    # Release gate only: compatible stable recipe failures must not fail merges.
+    # The development (nightly) job above has no continue-on-error — it blocks.
     continue-on-error: true
     outputs:
       waiting: ${{ steps.lastdb.outputs.waiting }}

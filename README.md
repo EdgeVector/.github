@@ -83,25 +83,20 @@ jobs:
       - run: python3 ci/sharing.py --relay-url "$LASTDB_RELAY_URL"   # the app's own recipe
 ```
 
-**Which LastDB an app gates on (since 2026-12-07).** LastDB keeps the app contract and proves it on every build; an app proves itself on a released LastDB in its own repository. The required job of an app uses the default, `stable`. A second job runs the same commands with `channel: nightly` and `continue-on-error: true`: a nightly that breaks the app is a warning, and it does not block a merge of the app. An app does not build LastDB from source, and it needs no scheduled run for LastDB changes.
+**Which LastDB an app gates on (since 2026-12-15).** LastDB keeps the app contract and proves it on every build; an app proves itself on a released LastDB in its own repository. Apps call the reusable workflow `app-lastdb-gates.yml`:
+
+1. **Development (required for merges):** newest signed DEV nightly. A failure blocks `ci-required`. No `continue-on-error`.
+2. **Release (neutral when waiting):** Homebrew stable. When the app’s `app_api_version` is ahead of stable’s `APP_API_VERSION`, CI prints `waiting for stable: needs X, stable has Y` and succeeds without running the product command. Compatible stable recipe failures do not block merges.
 
 ```yaml
 jobs:
-  product-operations:              # required: the gate
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@<sha>
-      - uses: EdgeVector/.github/lastdb-node@<sha>
-      - run: scripts/product-operations.sh
-  product-operations-nightly:      # not required: a warning
-    runs-on: macos-15
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@<sha>
-      - uses: EdgeVector/.github/lastdb-node@<sha>
-        with:
-          channel: nightly
-      - run: scripts/product-operations.sh
+  lastdb-gates:
+    uses: EdgeVector/.github/.github/workflows/app-lastdb-gates.yml@<sha>
+    with:
+      command: bash scripts/product-operations.sh
+  ci-required:
+    needs: [lastdb-gates]
+    # ... require needs.lastdb-gates.result == success
 ```
 
 A job that starts its own nodes passes `start: "false"`. The action then only downloads and verifies, and the job reads the `lastdbd`, `lastdb`, `tag`, `revision`, `version` and `sha256` outputs.
