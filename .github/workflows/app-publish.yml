@@ -38,6 +38,16 @@ on:
         required: false
         type: boolean
         default: true
+      qualify-private-next:
+        description: "Install and verify the exact signed private next release on a disposable local node."
+        required: false
+        type: boolean
+        default: false
+      qualification-bun-version:
+        description: "Optional Bun version for private qualification."
+        required: false
+        type: string
+        default: ""
       checkout-ref:
         description: "Git ref to publish (workflow_run head SHA or github.sha)."
         required: false
@@ -74,13 +84,13 @@ jobs:
     name: Publish to next
     if: ${{ inputs.publish-next }}
     runs-on: macos-15
-    timeout-minutes: 10
+    timeout-minutes: ${{ inputs.qualify-private-next && 25 || 10 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.checkout-ref || github.sha }}
           persist-credentials: false
-      - uses: EdgeVector/.github/app-publish@4568381e93563e1a51086276b61d30b088e2287f
+      - uses: EdgeVector/.github/app-publish@0cca8991c968c19081a94b0055307cfec788b798
         with:
           manifest: ${{ inputs.manifest }}
           channel: next
@@ -88,6 +98,8 @@ jobs:
           skip-if-unchanged: ${{ inputs.skip-if-unchanged }}
           require-main-tip: ${{ inputs.require-main-tip }}
           require-check-name: ${{ inputs.require-check-name }}
+          qualify-private-next: ${{ inputs.qualify-private-next }}
+          qualification-bun-version: ${{ inputs.qualification-bun-version }}
 
   promote-stable:
     name: Qualify on Homebrew stable and promote
