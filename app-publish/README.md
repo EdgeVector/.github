@@ -8,3 +8,21 @@ Composite action to publish a LastDB app from CI using a delegated CI publish ke
 - Works for both `public` and `private` apps without exposing private list prefixes in logs.
 - Apple silicon macOS runner required (`runs-on: macos-15`).
 - Publishing with a `prod` `LASTDB_PUBLISH_KEY` requires no extra endpoint configuration. When targeting `dev`, provide `LASTDB_DEV_ENVIRONMENTS_JSON` (either in `env` or via the `dev-environments-json` input, matching `EdgeVector/lastdb#2269`) or `LASTDB_REGISTRY_API_URL`.
+
+## Private next qualification
+
+Set `qualify-private-next` to `true` to install the signed private release on
+a disposable local development node, verify its exact commit, version, pinned
+trust and health, then run an upgrade and verify health again. This option
+requires a private manifest, a production registry key and the `next` channel.
+Set `qualification-bun-version` when the app needs Bun. The qualification
+process receives a clean environment without the publishing key or GitHub
+credentials. Private registry metadata stays in a mode-0600 temporary store.
+The local session is deleted on completion or failure. Opt in only for apps
+whose install steps leave no running services in the fresh home, or whose
+manifest provides an uninstall step. Qualification removes the app and its
+data after verification.
+
+An unchanged release at the same commit is qualified again using authenticated
+owner metadata. A listed version at a different commit is skipped under the
+existing version policy and is never reported as qualified.

@@ -19,6 +19,7 @@ from github_checks import (
     decode_publish_key,
     dev_environments_raw,
     ensure_canonical_origin,
+    fetch_owned,
     fetch_owned_state,
     git_output,
     parse_bool,
@@ -29,6 +30,7 @@ from github_checks import (
     set_output,
     write_summary,
 )
+from qualify import qualify_private, save_existing_private_list  # noqa: E402
 
 CALLER = "app-publish"
 STRIP_ENV_KEYS = (
@@ -62,6 +64,9 @@ def mode_check() -> None:
     if channel not in ("next", "stable"):
         raise SystemExit(f"{CALLER}: channel must be next or stable")
     _, app_id, version = load_manifest()
+    qualify = parse_bool("QUALIFY_PRIVATE_NEXT", False, CALLER)
+    if qualify:
+        validate_qualification(channel)
     head_sha = git_output("rev-parse", "HEAD")
     set_output("app_id", app_id)
     set_output("version", version)
@@ -82,6 +87,8 @@ def mode_check() -> None:
         require_check_success(repo, head_sha, check_name, CALLER)
 
     env_name, api_key, scoped_app = decode_publish_key(os.environ.get("LASTDB_PUBLISH_KEY", ""), CALLER)
+    if qualify and env_name != "prod":
+        raise SystemExit(f"{CALLER}: private next qualification requires a production registry key")
     if scoped_app is not None and scoped_app != app_id:
         raise SystemExit(
             f"{CALLER}: LASTDB_PUBLISH_KEY is scoped to '{scoped_app}', not '{app_id}'"
@@ -105,6 +112,8 @@ def mode_check() -> None:
                         f"Already listed: `{app_id}` `{version}` on `{env_name}` `{channel}` at `{head_sha[:12]}`."
                     )
                     set_output("should_publish", "false")
+                    if qualify:
+                        set_output("qualify_existing", "true")
                     return
                 write_summary(
                     f"Proceeding with publish: `{app_id}` `{version}` is listed on `{env_name}` `{channel}` "
@@ -121,14 +130,52 @@ def mode_check() -> None:
     set_output("should_publish", "true")
 
 
+def validate_qualification(channel: str) -> None:
+    manifest, _, _ = load_manifest()
+    if channel != "next" or json.loads(manifest.read_text(encoding="utf-8")).get("audience") != "private":
+        raise SystemExit(f"{CALLER}: private qualification requires a private manifest and the next channel")
+
+
+def mode_qualify_existing() -> None:
+    channel = os.environ.get("PUBLISH_CHANNEL", "next").strip()
+    validate_qualification(channel)
+    _, app_id, version = load_manifest()
+    sha = os.environ["EXPECTED_SHA"]
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise SystemExit(f"{CALLER}: invalid expected commit")
+    env_name, api_key, scoped_app = decode_publish_key(os.environ.get("LASTDB_PUBLISH_KEY", ""), CALLER)
+    if env_name != "prod":
+        raise SystemExit(f"{CALLER}: private next qualification requires a production registry key")
+    if scoped_app is not None and scoped_app != app_id:
+        raise SystemExit(f"{CALLER}: publish key is scoped to a different app")
+    owned = fetch_owned(resolve_registry_api_url(env_name, CALLER), app_id, api_key, CALLER, "edgevector-app-publish")
+    if owned is None or not any(
+        row.get("channel") == channel and row.get("status") == "listed"
+        and row.get("app_version") == version and str(row.get("sha", "")).lower() == sha
+        for row in owned.get("interfaces", [])
+    ) or not any(str(row.get("sha", "")).lower() == sha for row in owned.get("tarballs", [])):
+        raise SystemExit(f"{CALLER}: the exact listed release and tarball are unavailable for qualification")
+    scratch_parent = os.environ.get("RUNNER_TEMP") or "/tmp"
+    with tempfile.TemporaryDirectory(prefix="ldb-qualify-list-", dir=scratch_parent) as temporary:
+        apps_root = Path(temporary)
+        save_existing_private_list(apps_root, env_name, app_id, owned.get("metadata") or {})
+        qualify_private(os.environ.get("LASTDB_BIN", "lastdb"), apps_root, app_id, version, sha)
+    write_summary(f"Qualified signed private `{app_id}` `{version}` on `{channel}` at `{sha}`.")
+
+
 def mode_publish() -> None:
     channel = os.environ.get("PUBLISH_CHANNEL", "next").strip()
     if channel not in ("next", "stable"):
         raise SystemExit(f"{CALLER}: channel must be next or stable")
+    qualify = parse_bool("QUALIFY_PRIVATE_NEXT", False, CALLER)
+    if qualify:
+        validate_qualification(channel)
     manifest_path, app_id, version = load_manifest()
     head_sha = git_output("rev-parse", "HEAD")
     raw_token = os.environ.get("LASTDB_PUBLISH_KEY", "")
     env_name, _, _ = decode_publish_key(raw_token, CALLER)
+    if qualify and env_name != "prod":
+        raise SystemExit(f"{CALLER}: private next qualification requires a production registry key")
     registry_api_url = resolve_registry_api_url(env_name, CALLER)
     raw_dev_json = dev_environments_raw() if env_name == "dev" else ""
     lastdb_bin = os.environ.get("LASTDB_BIN", "lastdb")
@@ -172,15 +219,25 @@ def mode_publish() -> None:
             text=True,
             timeout=120,
         )
-        if proc.stderr.strip():
+        if proc.stderr.strip() and not qualify:
             print(redact(proc.stderr.strip()), file=sys.stderr, flush=True)
         if proc.returncode != 0:
-            if not proc.stderr.strip() and proc.stdout.strip():
+            if not qualify and not proc.stderr.strip() and proc.stdout.strip():
                 print(redact(proc.stdout.strip()), file=sys.stderr, flush=True)
             raise SystemExit(f"{CALLER}: lastdb app publish exited {proc.returncode}")
-        reply = decode_json("AppPublishJson", proc.stdout, CALLER)
+        try:
+            reply = decode_json("AppPublishJson", proc.stdout, CALLER)
+        except SystemExit:
+            if qualify:
+                raise SystemExit(f"{CALLER}: private publish response failed contract validation") from None
+            raise
         if reply["status"] != "listed":
             raise SystemExit(f"{CALLER}: AppPublishJson status is {reply['status']!r}, expected 'listed'")
+        if qualify:
+            if reply.get("audience") != "private":
+                raise SystemExit(f"{CALLER}: expected a private publication")
+            qualify_private(lastdb_bin, apps_root, app_id, version, head_sha)
+            write_summary(f"Qualified signed private `{app_id}` `{version}` on `{channel}` at `{head_sha}`.")
         set_output("published", "true")
         write_summary(
             f"### Published `{app_id}` `{version}` to `{env_name}` `{channel}`\n\n"
@@ -194,12 +251,14 @@ def mode_publish() -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=("check", "publish"), required=True)
+    parser.add_argument("--mode", choices=("check", "publish", "qualify-existing"), required=True)
     args = parser.parse_args()
     if args.mode == "check":
         mode_check()
-    else:
+    elif args.mode == "publish":
         mode_publish()
+    else:
+        mode_qualify_existing()
     return 0
 
 

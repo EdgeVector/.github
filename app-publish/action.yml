@@ -24,6 +24,14 @@ inputs:
     description: "Optional GitHub check-run name that must have succeeded on HEAD before publishing (requires checks: read)."
     required: false
     default: ""
+  qualify-private-next:
+    description: "Install, inspect and upgrade the exact signed private next release on a disposable local node."
+    required: false
+    default: "false"
+  qualification-bun-version:
+    description: "Optional Bun version to install for private qualification."
+    required: false
+    default: ""
   github-token:
     description: "Token for downloading EdgeVector/lastdb nightlies and reading commit/check status."
     required: false
@@ -64,13 +72,14 @@ runs:
         SKIP_IF_UNCHANGED: ${{ inputs.skip-if-unchanged }}
         REQUIRE_MAIN_TIP: ${{ inputs.require-main-tip }}
         REQUIRE_CHECK_NAME: ${{ inputs.require-check-name }}
+        QUALIFY_PRIVATE_NEXT: ${{ inputs.qualify-private-next }}
         GH_TOKEN: ${{ inputs.github-token }}
         INPUT_DEV_ENVIRONMENTS_JSON: ${{ inputs.dev-environments-json }}
       run: python3 "$GITHUB_ACTION_PATH/publish.py" --mode check
 
     - name: Download and verify latest LastDB CLI (no daemon)
       id: lastdb
-      if: steps.check.outputs.should_publish == 'true'
+      if: steps.check.outputs.should_publish == 'true' || steps.check.outputs.qualify_existing == 'true'
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github-token }}
@@ -79,6 +88,12 @@ runs:
         START: "false"
         START_SECONDS: "120"
       run: bash "$GITHUB_ACTION_PATH/../lastdb-node/start.sh"
+
+    - name: Set up Bun for private qualification
+      if: (steps.check.outputs.should_publish == 'true' || steps.check.outputs.qualify_existing == 'true') && inputs.qualify-private-next == 'true' && inputs.qualification-bun-version != ''
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      with:
+        bun-version: ${{ inputs.qualification-bun-version }}
 
     - name: Publish app declaration to LastDB App Registry
       id: publish
@@ -90,5 +105,17 @@ runs:
         LASTDB_PUBLISH_KEY: ${{ inputs.publish-key }}
         PUBLISH_CHANNEL: ${{ inputs.channel }}
         PUBLISH_MANIFEST: ${{ inputs.manifest }}
+        QUALIFY_PRIVATE_NEXT: ${{ inputs.qualify-private-next }}
         INPUT_DEV_ENVIRONMENTS_JSON: ${{ inputs.dev-environments-json }}
       run: python3 "$GITHUB_ACTION_PATH/publish.py" --mode publish
+
+    - name: Qualify the already listed private release
+      if: steps.check.outputs.qualify_existing == 'true'
+      shell: bash
+      env:
+        LASTDB_BIN: ${{ steps.lastdb.outputs.lastdb }}
+        LASTDB_PUBLISH_KEY: ${{ inputs.publish-key }}
+        PUBLISH_CHANNEL: ${{ inputs.channel }}
+        PUBLISH_MANIFEST: ${{ inputs.manifest }}
+        EXPECTED_SHA: ${{ steps.check.outputs.sha }}
+      run: python3 "$GITHUB_ACTION_PATH/publish.py" --mode qualify-existing

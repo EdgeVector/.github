@@ -297,13 +297,13 @@ def require_check_success(repo: str, head_sha: str, check_name: str, caller: str
     )
 
 
-def fetch_owned_state(
+def fetch_owned(
     registry_api_url: str,
     app_id: str,
     api_key: str,
     caller: str,
     user_agent: str,
-) -> tuple[list[dict], set[str] | None]:
+) -> dict | None:
     url = f"{registry_api_url}/v1/apps/{app_id}"
     req = urllib.request.Request(
         url,
@@ -318,9 +318,25 @@ def fetch_owned_state(
             data = json.loads(raw)
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
-            return [], None
+            return None
         raise SystemExit(f"{caller}: registry owner read for '{app_id}' failed with HTTP {exc.code}") from None
-    owned = decode("OwnerAppResponse", data, caller)
+    try:
+        return decode("OwnerAppResponse", data, caller)
+    except SystemExit:
+        # Validation diagnostics can contain the private prefix from metadata.
+        raise SystemExit(f"{caller}: registry owner response failed contract validation") from None
+
+
+def fetch_owned_state(
+    registry_api_url: str,
+    app_id: str,
+    api_key: str,
+    caller: str,
+    user_agent: str,
+) -> tuple[list[dict], set[str] | None]:
+    owned = fetch_owned(registry_api_url, app_id, api_key, caller, user_agent)
+    if owned is None:
+        return [], None
     interfaces = list(owned.get("interfaces") or [])
     if "tarballs" not in owned:
         return interfaces, None
