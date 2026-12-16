@@ -14,7 +14,12 @@ import urllib.request
 
 CALLER = "app-api-compat"
 APP_API_RE = re.compile(
-    r"^\s*pub\s+const\s+APP_API_VERSION\s*:\s*u32\s*=\s*([1-9][0-9]*)\s*;",
+    r"^\s*pub\s+const\s+APP_API_VERSION\s*:\s*u32\s*=\s*([^;]+);",
+    re.MULTILINE,
+)
+APP_API_MACRO_RE = re.compile(
+    r"^\s*macro_rules!\s+app_api_version\s*\{\s*\(\s*\)\s*=>\s*"
+    r"\{\s*([1-9][0-9]*)\s*\}\s*;?\s*\}",
     re.MULTILINE,
 )
 SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -89,10 +94,18 @@ def _gh_cli_json(args: list[str]) -> object:
 
 
 def parse_app_api_from_version_rs(text: str) -> int:
-    match = APP_API_RE.search(text)
-    if match is None:
-        raise SystemExit(f"{CALLER}: {VERSION_RS} has no APP_API_VERSION constant")
-    return int(match.group(1))
+    """Read a legacy literal or the same macro used by the app route prefix."""
+    values = APP_API_RE.findall(text)
+    if len(values) != 1:
+        raise SystemExit(f"{CALLER}: expected one APP_API_VERSION in {VERSION_RS}")
+    expression = values[0].strip()
+    if re.fullmatch(r"[1-9][0-9]*", expression):
+        return int(expression)
+    if re.fullmatch(r"app_api_version!\s*\(\s*\)", expression):
+        versions = APP_API_MACRO_RE.findall(text)
+        if len(versions) == 1:
+            return int(versions[0])
+    raise SystemExit(f"{CALLER}: cannot resolve APP_API_VERSION in {VERSION_RS}")
 
 
 def app_api_for_revision(revision: str, token: str = "") -> int:
