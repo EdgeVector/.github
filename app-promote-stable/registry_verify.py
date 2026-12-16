@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import base64
+from datetime import datetime, timedelta, timezone
 import hashlib
 import importlib.util
 import json
@@ -36,8 +37,10 @@ def load_shared_checks():
     return module
 
 
-def resolve_registry_index_url(env_name: str, shared) -> str:
+def resolve_registry_index_url(env_name: str, shared, api_version: int = 1) -> str:
     if env_name == "prod":
+        if api_version >= 6:
+            return "https://index.lastdb.com/lists/v3"
         return PROD_INDEX_URL
     if env_name == "dev":
         return shared.resolve_dev_url("registry_index", "LASTDB_REGISTRY_INDEX_URL", CALLER)
@@ -140,8 +143,57 @@ def _verify_ed25519_openssl(pub_raw: bytes, message: bytes, sig_bytes: bytes) ->
             )
 
 
-def verify_signed_bundle(bundle: object, env_name: str, shared, channel: str = "stable") -> dict:
-    envelope = decode("SignedInterfaceListEnvelope", bundle, CALLER)
+def _signed_bytes(label: str, data: bytes) -> bytes:
+    return label.encode("ascii") + b"\x00" + hashlib.sha256(data).digest()
+
+
+def _verify_key(key: str, signature: str, data: bytes) -> None:
+    raw = base64.b64decode(key, validate=True)
+    sig = base64.b64decode(signature, validate=True)
+    if len(raw) != 32 or len(sig) != 64:
+        raise SystemExit(f"{CALLER}: invalid publisher key or signature length")
+    _verify_ed25519_signature(raw, data, sig)
+
+
+def _release(entry: dict, channel: str, api_version: int) -> dict:
+    raw = base64.b64decode(entry["statement"], validate=True)
+    statement = decode("AppReleaseStatement", json.loads(raw), CALLER, tree=True)
+    if (statement["kind"] != "app.release" or statement["channel"] != channel
+            or statement["api_version"] != api_version):
+        raise SystemExit(f"{CALLER}: release does not belong to the requested list")
+    signer = entry["publisher_key"]
+    delegation = statement.get("publisher_delegation")
+    if delegation is not None:
+        delegate = delegation["delegate_key"]
+        if delegate == signer or delegation.get("app_id") not in (None, statement["app_id"]):
+            raise SystemExit(f"{CALLER}: invalid or incorrectly scoped publisher delegation")
+        # The legacy delegation statement is a flat map of strings with fixed ASCII keys.
+        grant = {"kind": "lastdb:app-publisher-delegation:v1", "publisher_key": signer, "delegate_key": delegate}
+        if delegation.get("app_id") is not None:
+            grant["app_id"] = statement["app_id"]
+        canonical = json.dumps(grant, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        _verify_key(signer, delegation["root_sig"], canonical)
+        signer = delegate
+    _verify_key(signer, entry["publisher_sig"], _signed_bytes("app.release", raw))
+    return {**statement, "status": entry["status"], "publisher_key": entry["publisher_key"]}
+
+
+def _read_tree(doc: dict, channel: str, api_version: int) -> dict:
+    if doc["kind"] != "registry.list" or doc["api_version"] != api_version:
+        raise SystemExit(f"{CALLER}: signed tree kind or API differs from the requested list")
+    generated = datetime.fromisoformat(doc["generated_at"].replace("Z", "+00:00"))
+    expires = datetime.fromisoformat(doc["expires_at"].replace("Z", "+00:00"))
+    now = datetime.now(timezone.utc)
+    if expires <= now or expires <= generated or generated > now + timedelta(minutes=5):
+        raise SystemExit(f"{CALLER}: expired or incorrectly dated registry list")
+    for group in ("apps", "releases"):
+        doc[group] = [_release(entry, channel, api_version) for entry in doc.get(group, [])]
+    return doc
+
+
+def verify_signed_bundle(bundle: object, env_name: str, shared, channel: str = "stable", api_version: int = 1) -> dict:
+    tree = api_version >= 6
+    envelope = decode("SignedInterfaceListEnvelope", bundle, CALLER, tree=tree)
     try:
         raw_payload = base64.b64decode(envelope["payload"], validate=True)
     except ValueError:
@@ -162,13 +214,14 @@ def verify_signed_bundle(bundle: object, env_name: str, shared, channel: str = "
         raise SystemExit(f"{CALLER}: releases.signed.json signature is invalid base64") from None
     if len(sig_bytes) != 64:
         raise SystemExit(f"{CALLER}: releases.signed.json signature must be 64 bytes")
-    _verify_ed25519_signature(pub_raw, digest_hex.encode("ascii"), sig_bytes)
+    signed = _signed_bytes("registry.list", raw_payload) if tree else digest_hex.encode("ascii")
+    _verify_ed25519_signature(pub_raw, signed, sig_bytes)
     try:
         payload_doc = json.loads(raw_payload)
     except ValueError:
         raise SystemExit(f"{CALLER}: releases.signed.json payload is not valid JSON") from None
-    doc = decode("VersionedInterfaceListDoc", payload_doc, CALLER)
-    if doc["list_version"] != 2:
+    doc = decode("VersionedInterfaceListDoc", payload_doc, CALLER, tree=tree)
+    if not tree and doc["list_version"] != 2:
         raise SystemExit(f"{CALLER}: releases.signed.json unexpected list_version '{doc['list_version']}'")
     if doc["channel"] != channel:
         raise SystemExit(f"{CALLER}: releases.signed.json unexpected channel '{doc['channel']}'")
@@ -176,12 +229,12 @@ def verify_signed_bundle(bundle: object, env_name: str, shared, channel: str = "
         raise SystemExit(
             f"{CALLER}: releases.signed.json environment '{doc.get('environment')}' != '{env_name}'"
         )
-    return doc
+    return _read_tree(doc, channel, api_version) if tree else doc
 
 
 def fetch_signed_list(env_name: str, shared, channel: str = "stable", api_version: int = 1) -> dict:
     """Fetch <index>/<channel>/api/<api_version>/releases.signed.json and return its verified payload."""
-    url = f"{resolve_registry_index_url(env_name, shared)}/{channel}/api/{api_version}/releases.signed.json"
+    url = f"{resolve_registry_index_url(env_name, shared, api_version)}/{channel}/api/{api_version}/releases.signed.json"
     req = urllib.request.Request(url, headers={"User-Agent": f"edgevector-{CALLER}"}, method="GET")
     try:
         with urllib.request.build_opener(shared.NoRedirect).open(req, timeout=30) as response:
@@ -200,7 +253,7 @@ def fetch_signed_list(env_name: str, shared, channel: str = "stable", api_versio
         ) from None
     except ValueError:
         raise SystemExit(f"{CALLER}: {channel} releases bundle is not valid JSON") from None
-    doc = verify_signed_bundle(bundle, env_name, shared, channel)
+    doc = verify_signed_bundle(bundle, env_name, shared, channel, api_version)
     if doc.get("api_version") != api_version:
         raise SystemExit(
             f"{CALLER}: {channel}/api/{api_version} catalogue api_version "

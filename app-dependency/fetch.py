@@ -129,7 +129,7 @@ def main() -> None:
         fail(f"destination {dest} exists and is not an empty directory")
 
     shared = registry_verify.load_shared_checks()
-    index = registry_verify.resolve_registry_index_url(ENV_NAME, shared)
+    index = registry_verify.resolve_registry_index_url(ENV_NAME, shared, args.api_version)
     doc = registry_verify.fetch_signed_list(ENV_NAME, shared, args.channel, args.api_version)
     if doc.get("api_version") != args.api_version:
         fail(f"signed list api_version {doc.get('api_version')} != {args.api_version}")
@@ -140,7 +140,7 @@ def main() -> None:
     meta_raw = (doc.get("tarballs") or {}).get(f"{args.app_id}@{sha}")
     if meta_raw is None:
         fail(f"signed list has no tarball metadata for {args.app_id}@{sha}")
-    meta = decode("RegistryTarballMeta", meta_raw, CALLER)
+    meta = decode("RegistryTarballMeta", meta_raw, CALLER, tree=args.api_version >= 6)
     if not 0 < meta["size"] <= MAX_TARBALL_BYTES:
         fail(f"signed tarball size {meta['size']} is out of bounds")
 
@@ -155,6 +155,8 @@ def main() -> None:
         manifest = json.loads((dest / "lastdb-app.json").read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         fail(f"release tarball has no readable lastdb-app.json: {exc}")
+    if manifest.get("app_api_version") != args.api_version:
+        fail("release manifest app API differs from the signed list")
     if manifest.get("app_id") != args.app_id or manifest.get("version") != version:
         fail(f"release manifest names {manifest.get('app_id')} {manifest.get('version')}, "
              f"the signed list names {args.app_id} {version}")
