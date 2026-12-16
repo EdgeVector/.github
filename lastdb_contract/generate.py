@@ -8,6 +8,8 @@ from pathlib import Path
 
 ROOT, PFX = Path(__file__).resolve().parent, "#/components/schemas/"
 SUBSET = ROOT / "openapi.subset.json"
+TREES = ROOT / "openapi.trees.json"
+TREE_ROOTS = ("SignedInterfaceListEnvelope", "VersionedInterfaceListDoc", "AppReleaseStatement", "RegistryTarballMeta")
 ROOTS = (("cloud", "PublishAppResponse"), ("cloud", "OwnerAppResponse"),
          ("cloud", "SignedInterfaceListEnvelope"), ("cloud", "VersionedInterfaceListDoc"),
          ("cloud", "VersionedInterfaceListEntry"), ("cloud", "RegistryTarballMeta"),
@@ -34,6 +36,22 @@ def walk(s, bag, src, source):
             for x in v: walk(x, bag, src, source)
 
 
+def rebuild_trees(lastdb: Path):
+    """The signed tree evolves independently of the older owner inspection API."""
+    cp = lastdb / "contracts/snapshots/lastdb-cloud.openapi.json"
+    cloud = json.loads(cp.read_text())
+    commit = os.environ["LASTDB_COMMIT"]
+    if len(commit) != 40 or any(c not in "0123456789abcdef" for c in commit):
+        fail("set LASTDB_COMMIT to the exact source revision")
+    bag = {}
+    for root in TREE_ROOTS:
+        walk({"$ref": PFX + root}, bag, "cloud", cloud["components"]["schemas"])
+    TREES.write_text(dump({"openapi": "3.1.0", "info": {
+        "title": "Signed registry trees", "version": cloud["info"]["version"],
+        "x-lastdb-commit": commit, "x-lastdb-cloud-openapi-sha256": hashlib.sha256(cp.read_bytes()).hexdigest(),
+    }, "paths": {}, "components": {"schemas": {n: s for (_, n), s in bag.items()}}}))
+
+
 def rebuild(lastdb: Path):
     cp = lastdb / "contracts/snapshots/lastdb-cloud.openapi.json"
     op = lastdb / "contracts/snapshots/lastdb-owner-api.openapi.json"
@@ -58,6 +76,9 @@ def rebuild(lastdb: Path):
 
 
 def check():
+    tree = json.loads(TREES.read_text())
+    if TREES.read_text() != dump(tree) or not set(TREE_ROOTS) <= tree["components"]["schemas"].keys():
+        fail("regenerate signed registry schemas with --from-trees")
     text, doc = SUBSET.read_text(), json.loads(SUBSET.read_text())
     schemas = (doc.get("components") or {}).get("schemas") or {}
     if m := [n for _, n in ROOTS if n not in schemas]: fail(f"missing {m}")
@@ -93,10 +114,12 @@ def smoke():
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--from-lastdb", metavar="DIR")
+    p.add_argument("--from-trees", metavar="DIR")
     p.add_argument("--check", action="store_true")
     p.add_argument("--smoke", action="store_true")
     a = p.parse_args()
+    if a.from_trees: rebuild_trees(Path(a.from_trees).resolve())
     if a.from_lastdb: rebuild(Path(a.from_lastdb).resolve()); print(f"wrote {SUBSET.relative_to(ROOT.parent)}")
     if a.check: check()
     if a.smoke: smoke()
-    if not (a.from_lastdb or a.check or a.smoke): p.error("pass --from-lastdb, --check, and/or --smoke")
+    if not (a.from_lastdb or a.from_trees or a.check or a.smoke): p.error("expected a generation or check option")
