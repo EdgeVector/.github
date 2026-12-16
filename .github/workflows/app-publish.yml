@@ -80,7 +80,7 @@ jobs:
         with:
           ref: ${{ inputs.checkout-ref || github.sha }}
           persist-credentials: false
-      - uses: EdgeVector/.github/app-publish@0ee9df6567f32eee6f008ee7e2c892c7517f7122
+      - uses: EdgeVector/.github/app-publish@4568381e93563e1a51086276b61d30b088e2287f
         with:
           manifest: ${{ inputs.manifest }}
           channel: next
@@ -106,7 +106,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: promote
-        uses: EdgeVector/.github/app-promote-stable@0ee9df6567f32eee6f008ee7e2c892c7517f7122
+        uses: EdgeVector/.github/app-promote-stable@4568381e93563e1a51086276b61d30b088e2287f
         with:
           manifest: ${{ inputs.manifest }}
           publish-key: ${{ secrets.publish-key }}
