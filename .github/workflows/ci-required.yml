@@ -45,6 +45,8 @@ jobs:
             'ARGV.each { |path| YAML.load_file(path, aliases: true) }'
       - name: Check that CI points down the layers
         uses: ./repo-layer-check
+        with:
+          fail-on-findings: "true"
 
   contract-macos:
     name: contract-macos
