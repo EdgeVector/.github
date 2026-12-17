@@ -34,7 +34,7 @@ PRIVATE_OR_ARCHIVED_REPOS = frozenset({
     "factory-graph", "fkanban", "fold", "fold_db", "fold_db_node", "fold_db_website",
     "fold_dev_node", "gbrain-brain", "homebrew-folddb", "host-ops", "kanban-factory",
     "last-stack", "lastdb-app-registry", "lastdb-core", "lastdb-disk", "lastdb-infra",
-    "lastdb-nano", "lastdb-verifier", "lastdb-workspace", "lastgit", "laststore",
+    "lastdb-nano", "lastdb-verifier", "lastdb-website", "lastdb-workspace", "lastgit", "laststore",
     "loom", "ops-terminal", "pack-v3-hs-20260905", "photos", "reconciler", "remote",
     "routines", "runner-smoke", "schema-infra", "search", "social",
     "state-machine", "state-machine-app", "test-permission-check-delete-me",
