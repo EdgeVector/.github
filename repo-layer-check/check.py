@@ -1,46 +1,19 @@
 #!/usr/bin/env python3
-"""Report where a repository's CI reaches up the layer hierarchy. Warnings only by default.
+"""Check CI, package sources and cross-repository operations against .ci-layer.toml.
 
-The rule (since 2026-12-11):
-CI checks point down only. A repository's CI may install released versions of the
-repositories it builds on. It never checks out, clones, runs or names a repository
-above it, and an app never checks out another app (it installs the other app's
-App Registry release instead).
-
-Each repository states its own place in `.ci-layer.toml` at its root:
-
-    layer = "cloud"            # library | core | cloud | registry | distribution | app | tool | outside
-    depends_on = ["lastdb"]    # the EdgeVector repositories below this one that CI may use
-    publishes_to = []          # repositories this one's release writes its own artifacts to
-
-There is no central map: a public repository cannot name private ones, and the
-repositories above a layer are not that layer's business. Every `EdgeVector/<repo>`
-named in a CI file (`.github/`, `scripts/`, `ci/`, `.ci/`, `.gitmodules`) must be the
-repository itself, `EdgeVector/.github` (the shared CI library) or a name in
-`depends_on` or `publishes_to`. `publishes_to` is for a release that writes this
-repository's own build into a distribution repository (for example a Homebrew tap); it
-does not license tests of that repository. Anything else is a finding. A repository with `layer = "outside"` sits
-outside the product stack and is not scanned.
-
-Rules
-  L0-config    `.ci-layer.toml` is missing, does not parse, or has an unknown layer
-  L1-checkout  a checkout, clone or submodule of a repository not in depends_on
-  L1-name      any other mention of a repository not in depends_on
-
-Exception: put `repo-layer-check-ok: <reason>` in a comment on the line or the line
-above. A reason is required.
-
-Reads tracked files with `git ls-files`; runs no candidate code. Exit status is 0
-unless REPO_LAYER_CHECK_FAIL=true and something was found.
+Read tracked files only. No imports or execution from the repository being checked.
+See README.md for roles, boundaries and limits of static detection.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 try:
     import tomllib
@@ -49,22 +22,32 @@ except ModuleNotFoundError:  # Python < 3.11
 
 CONFIG = ".ci-layer.toml"
 LAYERS = ("library", "core", "cloud", "registry", "distribution", "app", "tool", "outside")
-MAX_BYTES = 1_000_000
+MAX_BYTES = 32_000_000
 CI_PREFIXES = (".github/", "scripts/", "ci/", ".ci/")
-CI_FILES = (".gitmodules",)
+CI_FILES = (".gitmodules", "Makefile", "Justfile", "Brewfile", "Dockerfile")
+PACKAGES = {"package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml",
+            "bun.lock", "Cargo.toml", "Cargo.lock", "pyproject.toml", "uv.lock", "Pipfile", "Pipfile.lock",
+            "poetry.lock", "go.mod", "go.sum", "go.work", "Package.swift", "Package.resolved", "Gemfile",
+            "Gemfile.lock", "Podfile", "Podfile.lock", "lastdb-app.json", "composer.json", "composer.lock"}
 SKIP_DIRS = ("vendor/", "node_modules/", "dist/", "target/")
-SKIP_SUFFIX = (".md", ".lock", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".gz", ".tgz", ".zip", ".pdf")
-EXCEPTION = re.compile(r"repo-layer-check-ok:\s*(\S.*)?")
-COMMENT_START = re.compile(r"^\s*(#|//|\*|/\*|--|<!--)")
-# Case-sensitive on purpose: `edgevector/lastdb/lastdb` is a Homebrew tap, not a repository.
-# `orgs/EdgeVector/...` and `users/EdgeVector/...` are org-level API paths, not repositories.
-REPO_REF = re.compile(r"(?<![A-Za-z0-9_.-])(?<!orgs/)(?<!users/)EdgeVector/([A-Za-z0-9_.-]+)")
-CHECKOUT = re.compile(r"^\s*-?\s*repository:|git\s+clone|git\s+submodule|^\s*url\s*=\s*\S*github\.com|gh\s+repo\s+clone|github\.com/EdgeVector/[A-Za-z0-9_.-]+\.git\b")
-
+SKIP_SUFFIX = (".md", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".gz", ".tgz", ".zip", ".pdf")
+EXCEPTION = re.compile(r"(?:^|\s)(?:#|//|<!--)\s*repo-layer-check-ok:\s*\S+")
+COMMENT_START = re.compile(r"^\s*(#|//|\*|/\*|--\s|<!--)")
+REPO_REF = re.compile(r"(?<![\w.-])(?<!orgs/)(?<!users/)EdgeVector/([a-z0-9_.-]+)", re.I)
+SOURCE = re.compile(r"\brepository\s*:|(?:git|gh repo)\b.{0,70}\b(?:clone|fetch|submodule)\b|"
+                    r"(?:github\.com[/:]edgevector/[\w.-]+\.git\b)|(?:/tarball/|/zipball/|/archive/)", re.I)
+DISPATCH = re.compile(r"\bgh\s+workflow\s+run\b|/dispatches\b|create(?:Workflow|Repo)Dispatch", re.I)
+DYNAMIC_GIT = re.compile(r"\bgit\b.{0,48}\b(?:clone|fetch)\b.*\b\w+_(?:source|repo_url)\b", re.I)
+LIVE_APP = re.compile(r"\bapp\b[ '\" ,]+(?:review|search|install|publish|withdraw|promote|upgrade|list)\b")
+LIVE_HOST = re.compile(r"https://(?:index|registry)(?:\.dev)?\.lastdb\.com(?:/|[\"'])", re.I)
+LIVE_CLOUD = re.compile(r"\bcloud\b[ '\" ,]+(?:connect|payment|subscribe)\b")
 MESSAGES = {
-    "L0-config": "state this repository's layer and the repositories below it in .ci-layer.toml",
-    "L1-checkout": "checks out a repository that is not below this one; test against its released version, or (another app) its App Registry release",
-    "L1-name": "names a repository that is not below this one; a lower layer proves itself with its own contract and sample consumer",
+    "L0-config": "invalid layer policy or unreadable input",
+    "L1-checkout": "undeclared source input or peer Git dependency",
+    "L1-name": "repository is outside the declared dependencies",
+    "L2-publisher": "a publication destination is not a build input",
+    "L2-dispatch": "another repository owns its workflow triggers",
+    "L2-live": "use a local signed contract here and run the live operation at its owner",
 }
 
 
@@ -87,7 +70,7 @@ def own_repo(explicit: str) -> str:
 
 def read_lines(path: str) -> list[str] | None:
     try:
-        if not os.path.isfile(path) or os.path.getsize(path) > MAX_BYTES:
+        if os.path.islink(path) or not os.path.isfile(path) or os.path.getsize(path) > MAX_BYTES:
             return None
         with open(path, "rb") as handle:
             data = handle.read()
@@ -102,7 +85,7 @@ def excepted(lines: list[str], index: int) -> bool:
     for i in (index, index - 1):
         if 0 <= i < len(lines):
             match = EXCEPTION.search(lines[i])
-            if match and match.group(1):
+            if match:
                 return True
     return False
 
@@ -127,51 +110,107 @@ def parse_config(path: str) -> dict:
     return data
 
 
-def load_config() -> tuple[str, set[str], str]:
-    """Return (layer, depends_on, problem). problem is empty when the file is valid."""
-    if not os.path.isfile(CONFIG):
-        return "", set(), f"{CONFIG} is missing"
-    try:
-        data = parse_config(CONFIG)
-    except (OSError, ValueError) as err:
-        return "", set(), f"{CONFIG} does not parse: {err}"
-    layer = data.get("layer", "")
-    if layer not in LAYERS:
-        return "", set(), f"layer = {layer!r} is not one of {', '.join(LAYERS)}"
-    allowed: set[str] = set()
-    for key in ("depends_on", "publishes_to"):
-        names = data.get(key, [])
-        if not isinstance(names, list) or not all(isinstance(d, str) for d in names):
-            return layer, set(), f"{key} must be a list of repository names"
-        allowed |= {d.split("/")[-1] for d in names}
-    return layer, allowed, ""
+def policy():
+    if Path(CONFIG).is_symlink():
+        raise ValueError("symlinked policy")
+    data = parse_config(CONFIG)
+    if data.get("layer") not in LAYERS:
+        raise ValueError("missing or unknown layer")
+    for key in ("depends_on", "publishes_to", "source_inputs", "registry_apps", "publication_paths", "release_paths"):
+        values = data.get(key, [])
+        if not isinstance(values, list) or not all(isinstance(v, str) and re.fullmatch(r"[\w./-]+", v) for v in values):
+            raise ValueError(f"{key} must be a list of names or exact paths")
+        if key.endswith("_paths"):
+            data[key] = set(values)
+        else:
+            data[key] = {v.split("/")[-1].lower() for v in values}
+    manifest = Path("lastdb-app.json")
+    if manifest.is_file() and data["layer"] == "app":
+        deps = json.loads(manifest.read_text()).get("dependencies", {})
+        if not isinstance(deps, dict):
+            raise ValueError("app dependencies must be an object")
+        data["registry_apps"].update(key.lower() for key in deps)
+    if not data["source_inputs"] <= data["depends_on"]:
+        raise ValueError("source_inputs must be declared lower dependencies")
+    if data["publishes_to"] & data["depends_on"] or data["registry_apps"] & data["source_inputs"]:
+        raise ValueError("incompatible dependency roles")
+    return data
 
 
-def scan(own: str, allowed: set[str]) -> list[tuple[str, str, int, str, str]]:
-    findings = []
+def service_access(line, layer):
+    if layer not in ("core", "cloud") or line.lstrip().startswith(('name:', 'description:', "`", '"""')):
+        return False
+    if LIVE_HOST.search(line) and re.search(r"\b(?:curl|wget|fetch|urlopen|requests|get)\b", line):
+        return True
+    if (layer == "core" and LIVE_CLOUD.search(line) and re.search(r"--(?:dev|prod)\b", line)
+            and "exited" not in line and "(`" not in line):
+        return True
+    if not LIVE_APP.search(line) or "--dry-run" in line or re.search(r'--index[ =\'",]+(?:/|str\(|\$|\w*index\b|Path\()', line):
+        return False
+    return bool(re.search(r"--env[= \"',]+prod\b", line) or
+                (layer == "cloud" and re.search(r"--env[= \"',]+dev\b", line)) or
+                (re.search(r"\blastdb\s+app\s+(?:search|review)\b", line) and "--env" not in line))
+
+
+def classify(name, own, data, path, source, dispatch):
+    if name == own:
+        return None
+    if dispatch:
+        return "L2-dispatch"
+    if name == ".github":
+        return None
+    if name in data["publishes_to"]:
+        if not source and path in data["publication_paths"] | data["release_paths"]:
+            return None
+        return "L2-publisher"
+    if source and (name in data["registry_apps"] or name not in data["source_inputs"]):
+        return "L1-checkout"
+    if name not in data["depends_on"]:
+        return "L1-name"
+    return None
+
+
+def scan(own, data):
+    found = []
     for path in git("ls-files", "-z").split("\0"):
-        if not path or path == CONFIG:
+        if not path:
             continue
-        if not (path.startswith(CI_PREFIXES) or path in CI_FILES):
+        file = Path(path)
+        package = (file.name in PACKAGES or file.name.endswith(".lock") or
+                   (file.name.startswith("requirements") and file.suffix == ".txt"))
+        if not (path.startswith(CI_PREFIXES) or path in CI_FILES or package):
             continue
-        if path.startswith(SKIP_DIRS) or path.endswith(SKIP_SUFFIX):
+        if any(part + "/" in SKIP_DIRS for part in file.parts) or path.endswith(SKIP_SUFFIX):
             continue
         lines = read_lines(path)
         if lines is None:
+            if package or path == ".gitmodules" or path.startswith(".github/workflows/"):
+                found.append(("L0-config", path, 1, "", "cannot inspect tracked input"))
             continue
         for index, line in enumerate(lines):
-            if COMMENT_START.match(line) or excepted(lines, index):
+            if COMMENT_START.match(line) or (not package and excepted(lines, index)):
                 continue
-            seen = set()
-            for match in REPO_REF.finditer(line):
-                name = match.group(1).rstrip(".").removesuffix(".git")
-                if not name or name.startswith(".github") or name == own or name in allowed or name in seen:
-                    continue
-                seen.add(name)
-                rule = "L1-checkout" if CHECKOUT.search(line) else "L1-name"
-                findings.append((rule, path, index + 1, name, line.strip()))
-    findings.sort(key=lambda f: (f[0], f[1], f[2]))
-    return findings
+            parsed = line.replace(r"\/", "/")
+            # A Homebrew owner/tap/formula triple is not an owner/repository pair.
+            parsed = re.sub(r"(?<![\w./:])edgevector/([a-z0-9.-]+)/\1\b", "", parsed)
+            dispatch = not package and DISPATCH.search(parsed)
+            names = {m[1].lower().rstrip(".").removesuffix(".git") for m in REPO_REF.finditer(parsed)}
+            source = package or path == ".gitmodules" or bool(SOURCE.search(parsed))
+            for name in sorted(names):
+                rule = classify(name, own.lower(), data, path, source, dispatch)
+                if rule:
+                    found.append((rule, path, index + 1, name, "package input" if package else "repository reference"))
+            if not package and not names:
+                if DYNAMIC_GIT.search(parsed):
+                    found.append(("L1-checkout", path, index + 1, "", "dynamic source URL"))
+                if dispatch and re.search(r"/dispatches\b|--repo\b|(?:^|\s)-R\s", parsed) and not re.search(
+                        r"\bGITHUB_REPOSITORY\b|github\.repository\b|context\.repo\b", parsed):
+                    found.append(("L2-dispatch", path, index + 1, "", "unresolved dispatch target"))
+            if LIVE_APP.search(parsed) and parsed.rstrip().endswith((",", "\\")) and index + 1 < len(lines):
+                parsed += " " + lines[index + 1].strip()
+            if not package and service_access(parsed, data["layer"]):
+                found.append(("L2-live", path, index + 1, "", "hosted operation"))
+    return sorted(found)
 
 
 def main() -> int:
@@ -180,17 +219,20 @@ def main() -> int:
     args = parser.parse_args()
 
     own = own_repo(args.repo)
-    layer, allowed, problem = load_config()
-    findings: list[tuple[str, str, int, str, str]] = []
-    if problem:
-        findings.append(("L0-config", CONFIG, 1, "", problem))
-    if layer != "outside":
-        findings += scan(own, allowed)
-
+    layer, allowed, findings = "", set(), []
+    blocking = os.environ.get("REPO_LAYER_CHECK_FAIL", "").lower() == "true"
+    try:
+        data = policy()
+        layer, allowed = data["layer"], data["depends_on"]
+        if layer != "outside":
+            findings = scan(own, data)
+    except (ValueError, OSError, AttributeError) as error:
+        findings.append(("L0-config", CONFIG, 1, "", str(error)))
+    severity = "error" if blocking else "warning"
     for rule, path, number, name, text in findings:
         shown = text if len(text) <= 160 else text[:157] + "..."
         target = f"EdgeVector/{name}: " if name else ""
-        print(f"::warning file={path},line={number},title=repo-layer-check {rule}::{target}{MESSAGES[rule]}: {shown}".replace("\r", " "))
+        print(f"::{severity} file={path},line={number},title=repo-layer-check {rule}::{target}{MESSAGES[rule]}: {shown}".replace("\r", " "))
 
     out = ["## repo-layer-check", ""]
     out.append(f"Repository `{own or '?'}`, layer `{layer or '?'}`, may use: "
@@ -205,7 +247,7 @@ def main() -> int:
         for rule, *_ in findings:
             counts[rule] = counts.get(rule, 0) + 1
         names = sorted({f[3] for f in findings if f[3]})
-        out.append("Warnings only. " + ", ".join(f"{r}: {n}" for r, n in sorted(counts.items())) + "."
+        out.append(("Blocking. " if blocking else "Warnings only. ") + ", ".join(f"{r}: {n}" for r, n in sorted(counts.items())) + "."
                    + (f" Repositories reached: {', '.join(names)}." if names else ""))
         out += ["", "| Rule | Repository | File | Line | Matched |", "|---|---|---|---|---|"]
         for rule, path, number, name, text in findings[:200]:
@@ -221,7 +263,7 @@ def main() -> int:
     if summary:
         with open(summary, "a") as handle:
             handle.write(text_out + "\n")
-    return 1 if findings and os.environ.get("REPO_LAYER_CHECK_FAIL", "").lower() == "true" else 0
+    return 1 if findings and blocking else 0
 
 
 if __name__ == "__main__":

@@ -30,7 +30,7 @@ depends_on = ["lastdb"]                      # EdgeVector repositories below thi
 publishes_to = []                            # repositories this one's release writes its own build to (e.g. a Homebrew tap)
 ```
 
-- `EdgeVector/.github/repo-layer-check@<sha>` — report, as warnings, every `EdgeVector/<repo>` that a CI file (`.github/`, `scripts/`, `ci/`, `.ci/`, `.gitmodules`) checks out (`L1-checkout`) or names (`L1-name`) when it is not this repository, this library, or listed in `depends_on` / `publishes_to`; and a missing or invalid `.ci-layer.toml` (`L0-config`). Exception: `repo-layer-check-ok: <reason>` in a comment on the line or the line above. `fail-on-findings: "true"` turns the warnings into a failure; that switch comes once the findings are moved.
+The shared action scans tracked workflows, scripts, Git submodules, build entry points, package manifests and lockfiles at every depth. It reads files without executing the scanned code. The default mode reports findings. Use the blocking setting in the required workflow after the repository passes.
 
 ```yaml
 steps:
@@ -38,9 +38,14 @@ steps:
     with:
       persist-credentials: false
   - uses: EdgeVector/.github/repo-layer-check@<sha>
+    with:
+      fail-on-findings: "true"
 ```
 
-The check reads names, so it cannot see a job that probes a live environment without naming a repository; live checks belong to the layer that deploys that environment.
+- Declare a pinned lower-level Git input in both `depends_on` and `source_inputs`. A Git source for an app dependency is rejected even if the repository is named in `depends_on`. Runtime peers come from the app manifest. Use `registry_apps` for signed CI-only app inputs.
+- A destination in `publishes_to` permits references only in exact `publication_paths` for release writers and `release_paths` for consumers of this repository’s own historical binaries. Neither permits Git checkout or cross-repository workflow dispatch.
+- The action checks common Git and package URL forms, remote dispatches, hosted catalog commands in lower layers and Cloud CLI calls from core. Review computed URLs, custom clients, aliases, reusable workflow inputs, release pins and credentials separately. Static analysis cannot establish a live service dependency in every language.
+- For an intentional reference in a script or workflow, place `# repo-layer-check-ok: <specific reason>` on the line or just above. Package sources cannot opt out this way. Treat unreadable tracked manifests as findings.
 
 ## Shared app CI on a real LastDB node
 

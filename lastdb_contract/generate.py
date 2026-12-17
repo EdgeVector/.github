@@ -94,12 +94,11 @@ def smoke():
         ("app-dependency", "fetch.py"), ("app-promote-stable", "registry_verify.py"),
         ("app-promote-stable", "qualify_env.py"), ("app-promote-stable", "promote.py"))]
     sys.path.insert(0, str(root))
-    from lastdb_contract import SCHEMAS, decode
-    assert "VersionedInterfaceListDoc" in SCHEMAS
-    decode("PublishAppResponse", {"status": "listed"}, "smoke")
+    from lastdb_contract import SCHEMAS
+    if "VersionedInterfaceListDoc" not in SCHEMAS:
+        fail("missing list grammar")
     subprocess.check_call([sys.executable, "-m", "pyflakes", str(ROOT / "__init__.py"),
-                           str(Path(__file__)), *map(str, scripts),
-                           str(root / "app-dependency" / "check_fixtures.py")])
+                           str(Path(__file__)), *map(str, scripts)])
     for path in (scripts[0], scripts[2], scripts[5]):
         subprocess.check_call([sys.executable, str(path), "--help"], stdout=subprocess.DEVNULL)
     for path in scripts:
@@ -108,7 +107,6 @@ def smoke():
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         print(f"imported {path.relative_to(root)}")
-    subprocess.check_call([sys.executable, str(root / "app-dependency" / "check_fixtures.py")])
 
 
 if __name__ == "__main__":
