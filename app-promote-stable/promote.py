@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -13,27 +12,16 @@ import shutil
 import subprocess
 import tempfile
 
-from qualify_env import publish_stable_release, qualify_private, qualify_public
+from candidate import candidate_version, check_pair
+from qualify_env import COMPAT, WaitingForStable, publish_stable_release, qualify_private, qualify_public
 from registry_verify import (
     load_shared_checks,
     require_next_listing_sha,
+    require_stable_listing_sha,
     resolve_registry_index_url,
     verify_stable_dependencies,
 )
 
-
-def _load_compat():
-    path = Path(__file__).resolve().parent.parent / "app-api-compat" / "compat.py"
-    spec = importlib.util.spec_from_file_location("app_api_compat_compat", path)
-    if spec is None or spec.loader is None:
-        raise SystemExit(f"app-promote-stable: missing {path}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-COMPAT = _load_compat()
-WaitingForStable = COMPAT.WaitingForStable
 
 SHARED = load_shared_checks()
 CALLER = "app-promote-stable"
@@ -121,6 +109,7 @@ def _should_skip_existing_stable(
 
 
 def mode_check() -> None:
+    candidate = candidate_version()
     rel = manifest_rel_path()
     app_id, version, _, app_api_version, _ = load_manifest_data(
         Path(rel).read_text(encoding="utf-8"), rel
@@ -132,14 +121,18 @@ def mode_check() -> None:
     SHARED.set_output("target_sha", head_sha)
 
     repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
-    if SHARED.parse_bool("REQUIRE_MAIN_TIP", True, CALLER):
+    check_name = os.environ.get("REQUIRE_CHECK_NAME", "").strip()
+    if candidate and (head_sha != os.environ.get("GITHUB_SHA") or not check_name):
+        raise SystemExit(f"{CALLER}: candidate promotion requires the dispatched commit and its CI gate")
+    if candidate or SHARED.parse_bool("REQUIRE_MAIN_TIP", True, CALLER):
         if not repo:
             raise SystemExit(f"{CALLER}: GITHUB_REPOSITORY is required for require-main-tip")
         if not SHARED.require_main_tip(repo, head_sha, CALLER, "stable promotion"):
+            if candidate:
+                raise SystemExit(f"{CALLER}: the dispatched commit is no longer the main tip")
             SHARED.set_output("should_promote", "false")
             return
 
-    check_name = os.environ.get("REQUIRE_CHECK_NAME", "").strip()
     if check_name:
         if not repo:
             raise SystemExit(f"{CALLER}: GITHUB_REPOSITORY is required for require-check-name")
@@ -157,9 +150,12 @@ def mode_check() -> None:
     interfaces, tarball_shas = SHARED.fetch_owned_state(
         registry_api_url, app_id, api_key, CALLER, f"edgevector-{CALLER}"
     )
+    interfaces = [row for row in interfaces if row["api_version"] == app_api_version]
     if SHARED.parse_bool("SKIP_IF_UNCHANGED", True, CALLER) and _should_skip_existing_stable(
         interfaces, tarball_shas, app_id, version, env_name, head_sha
     ):
+        if candidate:
+            raise SystemExit(f"{CALLER}: the version is already on stable. No candidate was qualified")
         SHARED.set_output("should_promote", "false")
         return
 
@@ -181,6 +177,8 @@ def mode_check() -> None:
     if not SHA40_RE.fullmatch(target_sha):
         raise SystemExit(f"{CALLER}: next listing for '{app_id}' '{version}' has invalid sha")
 
+    if candidate and target_sha != os.environ.get("CANDIDATE_APP_SHA"):
+        raise SystemExit(f"{CALLER}: candidate promotion requires the selected production next commit")
     ancestor = subprocess.run(
         ["git", "merge-base", "--is-ancestor", target_sha, head_sha],
         capture_output=True, text=True, timeout=30,
@@ -203,6 +201,8 @@ def mode_check() -> None:
             f"{CALLER}: manifest at {target_sha[:12]} app_api_version {t_app_api_version} "
             f"does not match HEAD app_api_version {app_api_version}"
         )
+    if candidate and (env_name != "prod" or t_audience != "public"):
+        raise SystemExit(f"{CALLER}: candidate qualification requires the signed public production listing")
     if env_name == "dev" and t_audience != "private":
         resolve_registry_index_url(env_name, SHARED)
 
@@ -211,15 +211,17 @@ def mode_check() -> None:
             env_name, app_id, version, target_sha, app_api_version, SHARED
         )
 
-    # Release gate: Homebrew stable must serve this exact app API plane. When it
-    # lags (stable cuts held until move day), skip as a neutral success before
-    # installing Homebrew or checking stable/api/<n> dependency catalogues.
-    try:
-        stable_api, stable_ver, stable_tag = COMPAT.homebrew_stable_app_api()
-    except SystemExit as exc:
-        SHARED.write_summary(f"{CALLER}: could not resolve Homebrew stable app API ({exc})")
-        raise
-    if stable_api != app_api_version:
+    # A dispatched candidate must qualify now. Only ordinary release runs may wait.
+    if candidate:
+        if os.environ.get("CANDIDATE_APP_API") != str(app_api_version):
+            raise SystemExit(f"{CALLER}: verified Homebrew candidate {candidate} must serve app API {app_api_version}")
+    else:
+        try:
+            stable_api, stable_ver, stable_tag = COMPAT.homebrew_stable_app_api()
+        except SystemExit as exc:
+            SHARED.write_summary(f"{CALLER}: could not resolve Homebrew stable app API ({exc})")
+            raise
+    if not candidate and stable_api != app_api_version:
         msg = COMPAT.waiting_message(
             app_api_version, stable_api, f"Homebrew {stable_tag} / {stable_ver}"
         )
@@ -244,6 +246,7 @@ def mode_check() -> None:
 
 
 def mode_promote() -> None:
+    candidate = candidate_version()
     rel = manifest_rel_path()
     target_sha = os.environ.get("TARGET_SHA", "").strip()
     if not SHA40_RE.fullmatch(target_sha):
@@ -252,6 +255,11 @@ def mode_promote() -> None:
     if not lastdb_bin or not Path(lastdb_bin).is_file():
         raise SystemExit(f"{CALLER}: LASTDB_BIN must point to the Homebrew stable lastdb binary")
     hb_version = os.environ.get("HOMEBREW_LASTDB_VERSION", "unknown").strip() or "unknown"
+    if candidate:
+        if hb_version != candidate:
+            raise SystemExit(f"{CALLER}: selected candidate differs from the installed version")
+        hashes = {"lastdb": os.environ["CANDIDATE_CLI_SHA256"], "lastdbd": os.environ["CANDIDATE_DAEMON_SHA256"]}
+        check_pair(Path(lastdb_bin).parent, hashes)
     raw_token = os.environ.get("LASTDB_PUBLISH_KEY", "")
     env_name, _, scoped_app = SHARED.decode_publish_key(raw_token, CALLER)
     registry_api_url = SHARED.resolve_registry_api_url(env_name, CALLER)
@@ -288,15 +296,23 @@ def mode_promote() -> None:
                 app_api_version,
                 hb_version,
                 SHARED,
+                deps=deps,
             )
             qual_note = (
                 f"signed `{env_name}` `next` install + `lastdb app status --check` "
                 f"on Homebrew stable `{daemon_build}`"
             )
+        if candidate:
+            check_pair(Path(lastdb_bin).parent, hashes)
+            if not SHARED.require_main_tip(os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"],
+                                          CALLER, "stable promotion"):
+                raise SystemExit(f"{CALLER}: main changed during candidate qualification")
         reply = publish_stable_release(
             lastdb_bin, wt, manifest_path, empty_home, apps_root,
             raw_token, env_name, registry_api_url, app_id, SHARED,
         )
+        if audience == "public":
+            require_stable_listing_sha(env_name, app_id, version, target_sha, app_api_version, SHARED)
         dep_note = ", ".join(f"`{k}` (`{v}`)" for k, v in sorted(deps.items())) if deps else "none"
         SHARED.set_output("promoted", "true")
         SHARED.write_summary(
@@ -304,11 +320,13 @@ def mode_promote() -> None:
             f"- Commit: `{target_sha}`\n"
             f"- App API version: `{reply.get('api_version', app_api_version)}`\n"
             f"- Audience: `{audience}`\n"
-            f"- Homebrew stable LastDB: `{hb_version}`\n"
+            f"- Homebrew {'candidate' if candidate else 'stable'} LastDB: `{hb_version}`\n"
             f"- Qualification: {qual_note}\n"
             f"- Verified `{env_name}` `stable/api/{app_api_version}` dependencies: {dep_note}\n"
         )
     except WaitingForStable as waiting:
+        if candidate:
+            raise SystemExit(f"{CALLER}: candidate qualification failed ({waiting})") from None
         SHARED.set_output("promoted", "false")
         SHARED.set_output("waiting", "true")
         SHARED.set_output("waiting_message", str(waiting))
@@ -330,6 +348,8 @@ def main() -> int:
     try:
         mode_check() if args.mode == "check" else mode_promote()
     except WaitingForStable as waiting:
+        if candidate_version():
+            raise SystemExit(f"{CALLER}: candidate qualification failed ({waiting})") from None
         SHARED.set_output("should_promote", "false")
         SHARED.set_output("promoted", "false")
         SHARED.set_output("waiting", "true")

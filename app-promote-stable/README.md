@@ -9,6 +9,24 @@ manifest's `app_api_version`, this action reports
 `waiting for stable: needs X, stable has Y`, exits successfully without
 promoting, and retries on the next main run once stable catches up.
 
+## First stable release for a new app API
+
+When the Homebrew gate needs an app before it can finish, the app owner can
+dispatch promotion from the current, green main commit. Supply a numeric
+`candidate-version`, the full `candidate-app-sha` from the signed production
+`next` list and `require-check-name`. Use a hosted Apple silicon runner with
+read access to actions, attestations, checks and contents. Ordinary runs
+continue to select the latest finalized release.
+
+The candidate path requires a pending Homebrew formula branch and matching
+public prerelease. It checks the accepted source, native attestations, release
+gates, exact formula, installed binaries, signatures, notarization and API.
+It checks the app and its installed dependencies on those bytes before using
+the existing delegated publisher to promote that exact public release.
+Promote dependencies first. Confirm the active signed stable entry after
+each publication. A failure after publishing requires a registry read before
+any retry. This action cannot finalize the Homebrew release.
+
 ## What it does
 
 1. **Fast pre-check (before installing Homebrew LastDB):**
