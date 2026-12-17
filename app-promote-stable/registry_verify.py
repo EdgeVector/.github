@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 
@@ -24,6 +25,8 @@ from semver_range import semver_satisfies
 CALLER = "app-promote-stable"
 PROD_INDEX_URL = "https://lastdb-app-registry-prod-152335099025.s3.us-east-1.amazonaws.com/v1/lists"
 PROD_REGISTRY_PUBLIC_KEY_B64 = "3xySKyIR6nD2GjBXq15Jp6UtkasK2+OAhCUEvBd60sw="
+# The current LastDB reader pins a second production list key for rotation.
+PROD_TREE_ROTATION_KEY_B64 = "Aq5Vuc7hp+XjgHxDxqaB2CpC72/8mclG90QrG9NUMkA="
 ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
 
 
@@ -200,8 +203,10 @@ def verify_signed_bundle(bundle: object, env_name: str, shared, channel: str = "
         raise SystemExit(f"{CALLER}: releases.signed.json payload is invalid base64") from None
     digest_hex = hashlib.sha256(raw_payload).hexdigest()
     pub_raw = _resolve_registry_list_key(env_name, shared)
-    expected_key_id = hashlib.sha256(pub_raw).hexdigest()
     sig_env = envelope["signature"]
+    if tree and env_name == "prod" and sig_env["key_id"] != hashlib.sha256(pub_raw).hexdigest():
+        pub_raw = base64.b64decode(PROD_TREE_ROTATION_KEY_B64, validate=True)
+    expected_key_id = hashlib.sha256(pub_raw).hexdigest()
     if sig_env["alg"] != "ed25519":
         raise SystemExit(f"{CALLER}: unexpected releases.signed.json signature algorithm '{sig_env['alg']}'")
     if sig_env["payload_sha256"] != digest_hex:
@@ -263,7 +268,9 @@ def fetch_signed_list(env_name: str, shared, channel: str = "stable", api_versio
 
 
 def iter_listed_entries(doc: dict):
-    for entry in list(doc.get("releases") or []) + list(doc.get("apps") or []):
+    # The CLI selects the current app first. Older versions can also satisfy
+    # ranges, but a historical release must not shadow the active app.
+    for entry in list(doc.get("apps") or []) + list(doc.get("releases") or []):
         if isinstance(entry, dict) and entry.get("status") == "listed":
             yield entry
 
@@ -302,6 +309,32 @@ def require_next_listing_sha(
             f"{CALLER}: signed '{env_name}' next/api/{app_api_version} lists "
             f"'{app_id}' '{version}' at '{listed_sha}', not promote target '{target_sha}'"
         )
+
+
+def require_stable_listing_sha(
+    env_name: str, app_id: str, version: str, target_sha: str, app_api_version: int, shared
+) -> None:
+    """Confirm the active public listing after publish, never a historical release."""
+    # The public index has a 30-second cache. Retry only a missing version
+    # on a valid list. A failed signature or conflicting SHA fails immediately.
+    candidate = os.environ.get("CANDIDATE_VERSION", "").strip()
+    for attempt in range(3):
+        doc = fetch_signed_list(env_name, shared, channel="stable", api_version=app_api_version)
+        active = [row for row in doc["apps"] if row["app_id"] == app_id]
+        if len(active) == 1 and active[0]["app_version"] == version:
+            row = active[0]
+            if (row["status"] == "listed" and row["sha"] == target_sha
+                    and row["channel"] == "stable" and row["api_version"] == app_api_version
+                    and (not candidate or row["lastdb_build"] == candidate)):
+                return
+            break
+        if len(active) > 1 or attempt == 2:
+            break
+        time.sleep(32)
+    raise SystemExit(
+        f"{CALLER}: signed {env_name} stable/api/{app_api_version} did not confirm active "
+        f"'{app_id}' '{version}' at '{target_sha}' after publication"
+    )
 
 
 def fetch_public_stable_versions(

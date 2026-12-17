@@ -15,6 +15,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lastdb_contract import decode_json  # noqa: E402
+from receipts import checked_apps
 from registry_verify import (
     fetch_signed_list,
     find_listed_sha,
@@ -196,6 +197,8 @@ def _blocked_homebrew_app_api(
         f"Homebrew `{hb_version}` cannot qualify '{app_id}' on `{env_name}` "
         f"next/api/{app_api_version} (target `{target_sha[:12]}`; {visible}; {detail})"
     )
+    if os.environ.get("CANDIDATE_VERSION"):
+        raise SystemExit(f"{CALLER}: {extra}")
     return WaitingForStable(app_api_version, has, extra)
 
 
@@ -231,9 +234,13 @@ def assert_homebrew_sees_next_target(
         )
         visible_sha: str | None = None
         if proc.returncode == 0 and proc.stdout.strip():
-            sha = decode_json("VersionedInterfaceListEntry", proc.stdout, CALLER).get("sha")
-            if isinstance(sha, str) and SHA40_RE.fullmatch(sha):
-                visible_sha = sha
+            # Both CLIs print one flattened verified entry for a named app.
+            # Only the signed v3 wire list nests a base64 release statement.
+            entry = decode_json("VersionedInterfaceListEntry", proc.stdout, CALLER)
+            if entry["app_id"] != app_id or entry["channel"] != "next" or entry["status"] != "listed":
+                raise SystemExit(f"{CALLER}: expected a listed next release of '{app_id}'")
+            if entry["api_version"] == app_api_version and SHA40_RE.fullmatch(entry["sha"]):
+                visible_sha = entry["sha"]
         if visible_sha == target_sha:
             return
 
@@ -245,7 +252,7 @@ def assert_homebrew_sees_next_target(
             detail = (
                 f"exit {proc.returncode}"
                 if proc.returncode != 0
-                else "list reply had no sha"
+                else "list reply had no valid SHA for the required app API"
             )
             if signed_target == target_sha:
                 detail = (
@@ -310,6 +317,8 @@ def qualify_public(
     app_api_version: int,
     hb_version: str,
     shared,
+    *,
+    deps: dict[str, str] | None = None,
 ) -> str:
     assert_homebrew_sees_next_target(
         lastdb_bin, env_name, app_id, target_sha, app_api_version, hb_version, shared
@@ -325,22 +334,21 @@ def qualify_public(
         daemon_build = str(owner.get("build") or "")
         if "nightly" in daemon_build.lower():
             raise SystemExit(f"{CALLER}: expected stable daemon build, got '{daemon_build}'")
+        candidate = os.environ.get("CANDIDATE_VERSION", "").strip()
+        if candidate and (daemon_build != candidate or hb_version != candidate):
+            raise SystemExit(f"{CALLER}: expected candidate '{candidate}', got CLI '{hb_version}', daemon '{daemon_build}'")
 
         _install_next_for_qual(lastdb_bin, session_dir, env, env_name, app_id, shared)
         status_proc = _run_logged(
             [lastdb_bin, "dev", "--session", "promote", "exec", "owner", "--",
-             lastdb_bin, "app", "status", app_id, "--check", "--json"],
+             lastdb_bin, "app", "status", *([] if deps else [app_id]), "--check", "--json"],
             session_dir, env, 120, shared,
         )
         if status_proc.returncode != 0:
             raise SystemExit(
                 f"{CALLER}: Homebrew stable 'lastdb app status {app_id} --check' failed (exit {status_proc.returncode})"
             )
-        entry = next((r for r in json.loads(status_proc.stdout) if isinstance(r, dict) and r.get("app") == app_id), None)
-        if entry is None:
-            raise SystemExit(f"{CALLER}: app status missing '{app_id}'")
-        if entry.get("state") != "current":
-            raise SystemExit(f"{CALLER}: expected state 'current', got '{entry.get('state')}'")
+        entry = checked_apps(status_proc.stdout, app_api_version, app_id, deps or {}, env_name, shared)
         installed = entry.get("installed_release")
         if installed != target_sha:
             raise _blocked_homebrew_app_api(
@@ -352,8 +360,6 @@ def qualify_public(
                 installed if isinstance(installed, str) else None,
                 "post-install status sha mismatch",
             )
-        if entry.get("probe") is not None:
-            raise SystemExit(f"{CALLER}: probe reported failure: {entry.get('probe')}")
         return daemon_build or "stable"
     finally:
         subprocess.run(

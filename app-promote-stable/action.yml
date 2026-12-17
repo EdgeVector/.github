@@ -1,6 +1,14 @@
 name: Qualify and promote LastDB app to stable
-description: Qualify a next-listed LastDB app release against the released Homebrew stable LastDB binary and promote that exact commit to the stable registry channel using LASTDB_PUBLISH_KEY.
+description: Qualify a signed next release on Homebrew stable or its verified release candidate and promote that exact app commit using LASTDB_PUBLISH_KEY.
 inputs:
+  candidate-version:
+    description: "Explicit X.Y.Z for an attested native candidate pending Homebrew promotion. Only for manual dispatch on main."
+    required: false
+    default: ""
+  candidate-app-sha:
+    description: "Exact app commit approved for promotion from the signed next list. Required with candidate-version."
+    required: false
+    default: ""
   manifest:
     description: "Path to lastdb-app.json in the checked-out repository."
     required: false
@@ -42,7 +50,7 @@ inputs:
     default: ""
 outputs:
   promoted:
-    description: "true when the app was qualified on Homebrew stable LastDB and published to stable, false when skipped or waiting."
+    description: "true when the app was qualified on the selected Homebrew release and published to stable, false when skipped or waiting."
     value: ${{ steps.promote.outputs.promoted || 'false' }}
   app-id:
     description: "Checked or promoted app_id."
@@ -57,8 +65,8 @@ outputs:
     description: "Manifest app_api_version; Homebrew stable must serve this exact app API plane."
     value: ${{ steps.check.outputs.app_api_version }}
   homebrew-lastdb-version:
-    description: "Released Homebrew stable LastDB version used for qualification."
-    value: ${{ steps.homebrew.outputs.version || '' }}
+    description: "Verified Homebrew LastDB version used for qualification."
+    value: ${{ steps.candidate.outputs.version || steps.homebrew.outputs.version || '' }}
   waiting:
     description: "true when Homebrew stable is behind the app's app_api_version; job succeeds without promoting."
     value: ${{ steps.check.outputs.waiting || steps.promote.outputs.waiting || 'false' }}
@@ -71,10 +79,23 @@ runs:
     - name: Install LastDB contract decoder
       shell: bash
       run: bash "$GITHUB_ACTION_PATH/../lastdb_contract/install.sh"
+    - name: Verify and install the exact pending Homebrew candidate
+      id: candidate
+      if: inputs.candidate-version != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CANDIDATE_VERSION: ${{ inputs.candidate-version }}
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      run: python3 -I "$GITHUB_ACTION_PATH/candidate.py"
     - name: Check stable promotion eligibility and dependency closure
       id: check
       shell: bash
       env:
+        CANDIDATE_VERSION: ${{ inputs.candidate-version }}
+        CANDIDATE_APP_SHA: ${{ inputs.candidate-app-sha }}
+        CANDIDATE_APP_API: ${{ steps.candidate.outputs.app_api_version }}
         LASTDB_PUBLISH_KEY: ${{ inputs.publish-key }}
         PUBLISH_MANIFEST: ${{ inputs.manifest }}
         SKIP_IF_UNCHANGED: ${{ inputs.skip-if-unchanged }}
@@ -92,7 +113,7 @@ runs:
 
     - name: Install released Homebrew stable LastDB
       id: homebrew
-      if: steps.check.outputs.should_promote == 'true'
+      if: steps.check.outputs.should_promote == 'true' && inputs.candidate-version == ''
       shell: bash
       env:
         HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -120,13 +141,16 @@ runs:
           echo "version=$ver"
         } >> "$GITHUB_OUTPUT"
 
-    - name: Qualify against Homebrew stable LastDB and publish to stable
+    - name: Qualify against the selected Homebrew LastDB and publish to stable
       id: promote
       if: steps.check.outputs.should_promote == 'true'
       shell: bash
       env:
-        LASTDB_BIN: ${{ steps.homebrew.outputs.lastdb }}
-        HOMEBREW_LASTDB_VERSION: ${{ steps.homebrew.outputs.version }}
+        CANDIDATE_VERSION: ${{ inputs.candidate-version }}
+        CANDIDATE_CLI_SHA256: ${{ steps.candidate.outputs.lastdb_sha256 }}
+        CANDIDATE_DAEMON_SHA256: ${{ steps.candidate.outputs.lastdbd_sha256 }}
+        LASTDB_BIN: ${{ steps.candidate.outputs.lastdb || steps.homebrew.outputs.lastdb }}
+        HOMEBREW_LASTDB_VERSION: ${{ steps.candidate.outputs.version || steps.homebrew.outputs.version }}
         LASTDB_PUBLISH_KEY: ${{ inputs.publish-key }}
         PUBLISH_MANIFEST: ${{ inputs.manifest }}
         TARGET_SHA: ${{ steps.check.outputs.target_sha }}
