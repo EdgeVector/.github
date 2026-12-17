@@ -93,7 +93,11 @@ def download(url: str, size: int, sha256: str, dest: Path, shared) -> None:
 
 def extract(archive: Path, dest: Path) -> None:
     with tarfile.open(archive, "r:gz") as tar:
-        members = tar.getmembers()
+        # A documentation alias is common in signed source archives.
+        # It is not an app input. Never create a link in the destination.
+        members = [m for m in tar.getmembers() if not (
+            m.issym() and m.name == "CLAUDE.md" and m.linkname == "AGENTS.md"
+        )]
         for member in members:
             name = PurePosixPath(member.name)
             if name.is_absolute() or ".." in name.parts:

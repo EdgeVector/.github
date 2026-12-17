@@ -170,6 +170,33 @@ def classify(name, own, data, path, source, dispatch):
     return None
 
 
+def commands(lines, package):
+    """Keep the first source location when a command uses shell continuations."""
+    start, parts = 0, []
+    for index, line in enumerate(lines):
+        if not parts:
+            start = index
+        line = line.rstrip()
+        if not package and line.endswith("\\"):
+            parts.append(line[:-1])
+            continue
+        yield start, " ".join([*parts, line]) if parts else line
+        parts.clear()
+    if parts:
+        yield start, " ".join(parts)
+
+
+def package_source(line, ref):
+    """Distinguish package scopes from source URLs and GitHub shorthand."""
+    before = line[:ref.start()].lower()
+    if before.endswith("@"):
+        return False
+    if re.search(r"(?:github(?:\.com[/:]|:)|codeload\.github\.com/|raw\.githubusercontent\.com/)$", before):
+        return True
+    # npm and Bun also accept owner/repo and owner/repo#rev.
+    return not before or before[-1] in "\"' \t=:"
+
+
 def scan(own, data):
     found = []
     for path in git("ls-files", "-z").split("\0"):
@@ -187,16 +214,19 @@ def scan(own, data):
             if package or path == ".gitmodules" or path.startswith(".github/workflows/"):
                 found.append(("L0-config", path, 1, "", "cannot inspect tracked input"))
             continue
-        for index, line in enumerate(lines):
+        for index, line in commands(lines, package):
             if COMMENT_START.match(line) or (not package and excepted(lines, index)):
                 continue
             parsed = line.replace(r"\/", "/")
             # A Homebrew owner/tap/formula triple is not an owner/repository pair.
             parsed = re.sub(r"(?<![\w./:])edgevector/([a-z0-9.-]+)/\1\b", "", parsed)
             dispatch = not package and DISPATCH.search(parsed)
-            names = {m[1].lower().rstrip(".").removesuffix(".git") for m in REPO_REF.finditer(parsed)}
-            source = package or path == ".gitmodules" or bool(SOURCE.search(parsed))
-            for name in sorted(names):
+            names = {}
+            for match in REPO_REF.finditer(parsed):
+                name = match[1].lower().rstrip(".").removesuffix(".git")
+                source = package_source(parsed, match) if package else path == ".gitmodules" or bool(SOURCE.search(parsed))
+                names[name] = names.get(name, False) or source
+            for name, source in sorted(names.items()):
                 rule = classify(name, own.lower(), data, path, source, dispatch)
                 if rule:
                     found.append((rule, path, index + 1, name, "package input" if package else "repository reference"))
