@@ -26,14 +26,16 @@ def checked_apps(raw: str, api_version: int, app_id: str, deps: dict[str, str], 
                     or receipt.get("app_api_version") != api_version
                     or receipt.get("channel") not in (("next",) if name == app_id else ("next", "stable"))):
                 raise SystemExit(f"{CALLER}: '{name}' has no matching pinned API {api_version} receipt")
-    if deps and os.environ.get("CANDIDATE_VERSION"):
+    if deps and (api_version >= 6 or os.environ.get("CANDIDATE_VERSION")):
         # A next install resolves its own dependency closure. Verify the actual
         # revisions used by this candidate are also available to stable users.
         stable = fetch_signed_list(env_name, shared, channel="stable", api_version=api_version)
-        for name, spec in deps.items():
-            dep = apps[name]
+        for name, dep in apps.items():
+            if name == app_id:
+                continue
+            spec = deps.get(name)
             version = dep["receipt"]["listing"]["app_version"]
-            if (not semver_satisfies(version, spec)
+            if ((spec is not None and not semver_satisfies(version, spec))
                     or find_listed_sha(stable, name, version) != dep["installed_release"]):
-                raise SystemExit(f"{CALLER}: '{name}' did not install a signed stable release satisfying '{spec}'")
+                raise SystemExit(f"{CALLER}: '{name}' does not match an eligible signed stable release")
     return apps[app_id]

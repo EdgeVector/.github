@@ -27,6 +27,12 @@ Promote dependencies first. Confirm the active signed stable entry after
 each publication. A failure after publishing requires a registry read before
 any retry. This action cannot finalize the Homebrew release.
 
+For API 6 and later, both released and candidate Homebrew qualifications verify
+the full installed dependency set against the signed stable catalog. Each installed
+dependency must match a stable version and source commit. Direct dependencies
+must also satisfy their declared version ranges. The application being promoted
+comes from its signed next release.
+
 ## What it does
 
 1. **Fast pre-check (before installing Homebrew LastDB):**
