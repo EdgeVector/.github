@@ -1,5 +1,5 @@
 name: Repository layer check
-description: Report, as warnings, where a repository's CI checks out or names an EdgeVector repository that is not below it.
+description: Check CI references, Git inputs, package metadata, publication boundaries and live operations against the repository layer policy.
 inputs:
   fail-on-findings:
     description: "true makes the job fail when the check finds something. The default reports warnings only."
