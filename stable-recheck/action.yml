@@ -1,0 +1,32 @@
+name: Read the attested Homebrew stable release
+description: Verify the current public release manifest and compare its source API with an optional local app manifest.
+inputs:
+  manifest:
+    description: App manifest to read. Omit when collecting release metadata only.
+    default: ''
+outputs:
+  tag:
+    description: Published stable tag
+    value: ${{ steps.probe.outputs.tag }}
+  revision:
+    description: Exact source revision verified by the native stable release signer
+    value: ${{ steps.probe.outputs.revision }}
+  sha256:
+    description: Archive SHA-256 from the attested manifest
+    value: ${{ steps.probe.outputs.sha256 }}
+  api:
+    description: App API at this release revision
+    value: ${{ steps.probe.outputs.api }}
+  compatible:
+    description: True for a matching API or a release-only read
+    value: ${{ steps.probe.outputs.compatible }}
+runs:
+  using: composite
+  steps:
+    - name: Read and verify Homebrew release identity
+      id: probe
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        APP_MANIFEST: ${{ inputs.manifest }}
+      run: python3 -IB "$GITHUB_ACTION_PATH/release.py"
