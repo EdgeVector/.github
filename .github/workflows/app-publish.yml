@@ -118,7 +118,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: promote
-        uses: EdgeVector/.github/app-promote-stable@4568381e93563e1a51086276b61d30b088e2287f
+        uses: EdgeVector/.github/app-promote-stable@8de02fadce207ce4f6e5655fbbab5f7739fd9c93
         with:
           manifest: ${{ inputs.manifest }}
           publish-key: ${{ secrets.publish-key }}
