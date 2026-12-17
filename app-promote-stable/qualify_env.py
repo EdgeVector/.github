@@ -283,7 +283,9 @@ def _install_next_for_qual(
         "--env", env_name, "--channel", "next",
         "--accept-install", "--json",
     ]
-    proc = _run_logged(install_cmd, session_dir, env, 600, shared)
+    # The install includes all dependencies. Each hook still has its CLI deadline.
+    limit = 1200 if os.environ.get("CANDIDATE_VERSION") else 600
+    proc = _run_logged(install_cmd, session_dir, env, limit, shared)
     if proc.returncode != 0:
         pending: dict = {}
         try:
@@ -300,7 +302,7 @@ def _install_next_for_qual(
                 cid = change.get("app")
                 if cid != app_id and change.get("dependency") is not True:
                     raise SystemExit(f"{CALLER}: refusing unexpected non-dependency install plan entry '{cid}'")
-            proc = _run_logged([*install_cmd, "--accept-dependency-plan", plan_hash], session_dir, env, 600, shared)
+            proc = _run_logged([*install_cmd, "--accept-dependency-plan", plan_hash], session_dir, env, limit, shared)
     if proc.returncode != 0:
         if not proc.stderr.strip() and proc.stdout.strip():
             print(shared.redact(proc.stdout.strip()), file=sys.stderr, flush=True)
@@ -324,11 +326,17 @@ def qualify_public(
         lastdb_bin, env_name, app_id, target_sha, app_api_version, hb_version, shared
     )
     session_dir, env = _prepare_qual_session(lastdb_bin, env_name, shared)
+    root = None
     try:
         up = _run_logged([lastdb_bin, "dev", "--session", "promote", "up", "--json"], session_dir, env, 120, shared)
         if up.returncode != 0:
             raise SystemExit(f"{CALLER}: Homebrew stable lastdb dev up exited {up.returncode}")
-        owner = next((n for n in (json.loads(up.stdout).get("nodes") or []) if n.get("name") == "owner"), None)
+        status = json.loads(up.stdout)
+        if os.environ.get("CANDIDATE_VERSION"):
+            root = Path(status["directory"])
+            if status["session"] != "promote" or not root.is_absolute() or not root.is_dir():
+                raise SystemExit(f"{CALLER}: expected the running qualification session")
+        owner = next((n for n in (status.get("nodes") or []) if n.get("name") == "owner"), None)
         if not owner or not owner.get("ready"):
             raise SystemExit(f"{CALLER}: Homebrew stable owner dev node is not ready")
         daemon_build = str(owner.get("build") or "")
@@ -362,12 +370,14 @@ def qualify_public(
             )
         return daemon_build or "stable"
     finally:
-        subprocess.run(
+        down = subprocess.run(
             [lastdb_bin, "dev", "--session", "promote", "down", "--delete"],
             cwd=str(session_dir), env=env, stdin=subprocess.DEVNULL,
             capture_output=True, text=True, timeout=60, check=False,
         )
-        shutil.rmtree(session_dir, ignore_errors=True)
+        if down.returncode != 0 or (root and root.exists()):
+            raise SystemExit(f"{CALLER}: qualification session cleanup failed")
+        shutil.rmtree(session_dir)
 
 
 def qualify_private(
