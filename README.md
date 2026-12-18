@@ -104,6 +104,52 @@ jobs:
     # ... require needs.lastdb-gates.result == success
 ```
 
+### Refresh the stable operation
+
+A product workflow can independently recheck its own default branch when
+Homebrew promotes a compatible release. Add a staggered six-hour schedule
+and a boolean manual input alongside the existing `workflow_call`. Keep each
+gate's command, setup and required job name. For a file named
+`product-gates.yml` the caller looks like this.
+
+```yaml
+on:
+  workflow_call:
+  schedule:
+    - cron: '17 0,6,12,18 * * *'
+  workflow_dispatch:
+    inputs:
+      stable_refresh:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  lastdb-gates:
+    uses: EdgeVector/.github/.github/workflows/app-lastdb-gates.yml@<full-commit>
+    with:
+      stable-refresh: ${{ (github.event_name == 'schedule' && contains(github.workflow_ref, '/.github/workflows/product-gates.yml@')) || (github.event_name == 'workflow_dispatch' && inputs.stable_refresh == true) }}
+      command: bash scripts/product-operations.sh
+      required-job-name: product-gates-required
+```
+
+Match the file name to keep other scheduled callers on the usual dual gates.
+Use distinct required job names for multiple operations. Direct refreshes
+skip development and run the release command only if the declared API matches
+the [attested release](stable-recheck/README.md). A refresh fails on a failed
+or skipped compatible command or on a release change during the operation.
+Only successful operations save a cache marker for the exact app revision,
+operation, release tag, native source and archive digest. A scheduled cache
+hit links to the earlier run. An incompatible API waits. Neither produces a
+new product result. A cache miss retries the operation.
+
+Run `gh workflow run product-gates.yml --ref main -f stable_refresh=true` in
+the app repository to repeat the operation even on a cache hit. This path
+never publishes an app. Existing development and release rules still apply
+to normal calls and default manual runs.
+
 A job that starts its own nodes passes `start: "false"`. The action then only downloads and verifies, and the job reads the `lastdbd`, `lastdb`, `tag`, `revision`, `version` and `sha256` outputs.
 
 The node holds generated data only and ends with the job. The home allows `POST /api/schemas/seed-system` with `isolated_copy: true`, so a job can declare its own schemas.
