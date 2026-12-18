@@ -76,15 +76,27 @@ def python_commands(lines):
         tree = ast.parse("\n".join(lines))
     except SyntaxError:
         return
+    launchers = {"run", "execute", "system", "popen", "Popen", "call", "check_output", "check_call",
+                 "getoutput", "getstatusoutput", "create_subprocess_shell"}
     names = defaultdict(set)
     for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module in ("subprocess", "asyncio", "os"):
+            launchers.update(item.asname for item in node.names if item.asname and item.name in launchers)
         if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant):
             for target in node.targets:
                 if isinstance(target, ast.Name) and isinstance(node.value.value, str):
                     names[target.id].add(node.value.value)
     for node in ast.walk(tree):
+        command = False
         if isinstance(node, ast.Call):
+            func = node.func
+            name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
+            if name in ("print", "debug", "info", "warning", "error"):
+                continue
+            command = name in launchers
             args = node.args
+            if command and not args:
+                args = [kw.value for kw in node.keywords if kw.arg in ("args", "cmd", "command")]
         elif isinstance(node, (ast.List, ast.Tuple)):
             args = node.elts
         else:
@@ -103,32 +115,41 @@ def python_commands(lines):
             else:
                 words.append("")
         yield node.lineno, words
-        for word in words:
-            if re.match(r"(?:\S*/)?lastdb\s", word):
-                yield node.lineno, split(word)
+        # Only a process launcher or a shell's -c treats a string as a command.
+        if words and command and re.match(r"(?:\S*/)?lastdb\s", words[0]):
+            yield node.lineno, split(words[0])
+        if len(words) >= 3 and Path(words[0]).name in ("sh", "bash", "zsh") and words[1] in ("-c", "-lc"):
+            yield node.lineno, split(words[2])
 
 
 def javascript_commands(lines):
     """Match literal argv in calls and arrays, including continued argument lists."""
     names = {}
     literals = re.compile(r"""(?:const|let|var)\s+(\w+)\s*=\s*['"]([\w.-]+)['"]""")
-    operation = re.compile(r"""['"](?:app['"]\s*,\s*['"](?:install|upgrade)|setup)['"]\s*,""")
+    operation = re.compile(r"""['"](?:app|setup)['"]\s*,""")
     for i, line in enumerate(lines):
         for key, value in literals.findall(line):
             names[key] = value
         local = re.search(r"\b(?:const|let|var)\s+(\w+)\s*=\s*(?:path\.)?join\(", line)
         if local:
             names[local[1]] = LOCAL_PATH
-        if operation.search(line):
+        start = operation.search(line)
+        if start and not line.lstrip().startswith("//"):
             words = []
-            number = i
-            while True:
-                for arg in lines[number].split(","):
-                    literal = re.search(r"""['"]([^'"]+)['"]""", arg)
-                    words.append(literal[1] if literal else names.get(arg.strip(), ""))
-                if not lines[number].rstrip().endswith(",") or number + 1 >= len(lines):
+            # Start at the subcommand so earlier arguments and closing brackets
+            # do not become app IDs. A trailing comma continues the same argv.
+            for number in range(i, len(lines)):
+                part = (line[start.start():] if number == i else lines[number]).strip()
+                if not part or part.startswith("//"):
+                    continue
+                if part.startswith(("]", ")")):
                     break
-                number += 1
+                part = re.split(r"\s+//", part, maxsplit=1)[0].rstrip()
+                for arg in part.partition("]")[0].rstrip().rstrip(",").split(","):
+                    literal = re.search(r"""['"]([^'"]+)['"]""", arg)
+                    words.append(literal[1] if literal else names.get(arg.strip().rstrip("]);"), ""))
+                if not part.endswith(",") or "]" in part:
+                    break
             yield i + 1, inputs(words)
         for command in re.findall(r"""\b(?:exec|execSync)\(\s*['"`](lastdb\s+[^'"`]+)""", line):
             yield i + 1, inputs(split(command))
