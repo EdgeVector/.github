@@ -1,0 +1,19 @@
+# Signed stable installation for an app owner
+
+Call this action from the app's scheduled or manually dispatched stable refresh.
+Use a fresh GitHub-hosted Apple Silicon Mac, read-only contents permission and
+a checkout of the default branch commit with persisted credentials disabled.
+The app ID and required API come from that checkout's lastdb-app.json.
+
+The default operation installs the promoted Homebrew formula and the signed
+stable app. The upgrade operation starts on a separate clean runner with the
+previous signed CLI using the same home format. It requires the same installed
+app revision and a passing probe before and after update and rollback. Missing
+compatible history fails the upgrade operation. Neither operation promotes a
+release. The existing source product checks remain independent.
+
+A mismatched app API reports a wait. Only a completed operation on a compatible
+release returns ready=true. The revision output identifies the attested native
+source for app-owned follow-up work. The workflow must check ready before using
+that output. The action uses the runner's disposable home. It must never run
+on a developer machine.
