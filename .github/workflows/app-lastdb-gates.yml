@@ -54,6 +54,10 @@ on:
         required: false
         type: boolean
         default: false
+      stable-refresh:
+        description: Run the release command independently on a scheduled or explicitly requested default branch check.
+        type: boolean
+        default: false
       checkout-ref:
         description: "Optional git ref to check out (default: the calling event SHA)."
         required: false
@@ -68,7 +72,7 @@ on:
         value: ${{ jobs.release.result }}
       release-waiting:
         description: "true when Homebrew stable is behind the app's app_api_version."
-        value: ${{ jobs.release.outputs.waiting }}
+        value: ${{ jobs.refresh.outputs.mode == 'waiting' && 'true' || jobs.release.outputs.waiting || 'false' }}
       required-result:
         description: "Result of the aggregate required job."
         value: ${{ jobs.required.result }}
@@ -81,7 +85,75 @@ env:
   LASTDB_GITHUB_ACTIONS_SHA: 4568381e93563e1a51086276b61d30b088e2287f
 
 jobs:
+  refresh:
+    name: Read promoted stable release
+    if: ${{ inputs.stable-refresh }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      prior: ${{ steps.plan.outputs.prior }}
+      key: ${{ steps.identity.outputs.key }}
+      tag: ${{ steps.info.outputs.tag }}
+      revision: ${{ steps.info.outputs.revision }}
+      sha256: ${{ steps.info.outputs.sha256 }}
+    steps:
+      - name: Require an app-owned refresh of the default branch
+        env:
+          EVENT: ${{ github.event_name }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
+          OVERRIDE: ${{ inputs.checkout-ref }}
+          MANIFEST: ${{ inputs.manifest }}
+        run: |
+          set -euo pipefail
+          [[ "$EVENT" = schedule || "$EVENT" = workflow_dispatch ]]
+          [[ -n "$DEFAULT" && "$GITHUB_REF" = "refs/heads/$DEFAULT" && -z "$OVERRIDE" && -n "$MANIFEST" ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: info
+        uses: EdgeVector/.github/stable-recheck@1cf5f26c90944df388c51bada850428fbc2f5ef5
+        with:
+          manifest: ${{ inputs.manifest }}
+      - id: identity
+        env:
+          TAG: ${{ steps.info.outputs.tag }}
+          REVISION: ${{ steps.info.outputs.revision }}
+          ARCHIVE: ${{ steps.info.outputs.sha256 }}
+          GATE: ${{ inputs.required-job-name }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]]
+          gate="$(printf %s "$GATE" | sha256sum | cut -d' ' -f1)"
+          echo "key=stable-r1-$GITHUB_SHA-$gate-$TAG-$REVISION-$ARCHIVE" >> "$GITHUB_OUTPUT"
+      - name: Look for the exact successful operation
+        id: previous
+        if: ${{ github.event_name == 'schedule' && steps.info.outputs.compatible == 'true' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: ${{ steps.identity.outputs.key }}
+          path: ${{ runner.temp }}/stable-success
+      - id: plan
+        env:
+          COMPATIBLE: ${{ steps.info.outputs.compatible }}
+          HIT: ${{ steps.previous.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          if [[ "$COMPATIBLE" = false ]]; then mode=waiting
+          elif [[ "$COMPATIBLE" != true ]]; then exit 1
+          elif [[ "$HIT" = true && -f "$RUNNER_TEMP/stable-success" ]]; then
+            prior="$(cat "$RUNNER_TEMP/stable-success")"
+            [[ "$prior" =~ ^[1-9][0-9]{0,19}$ ]]
+            echo "prior=$prior" >> "$GITHUB_OUTPUT"
+            mode=cached
+          else mode=run
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "Stable refresh for $GITHUB_SHA · $mode" >> "$GITHUB_STEP_SUMMARY"
+
   development:
+    if: ${{ !inputs.stable-refresh }}
     name: on LastDB nightly
     runs-on: macos-15
     timeout-minutes: ${{ inputs.timeout-minutes }}
@@ -149,13 +221,16 @@ jobs:
           retention-days: 7
 
   release:
-    name: on LastDB stable
+    needs: refresh
+    if: ${{ !cancelled() && (!inputs.stable-refresh || (needs.refresh.result == 'success' && needs.refresh.outputs.mode == 'run')) }}
+    name: ${{ inputs.stable-refresh && format('on LastDB stable {0} {1}', needs.refresh.outputs.tag, needs.refresh.outputs.revision) || 'on LastDB stable' }}
     runs-on: macos-15
     timeout-minutes: ${{ inputs.timeout-minutes }}
     # Release gate only: compatible stable recipe failures must not fail merges.
     # The development (nightly) job above has no continue-on-error — it blocks.
-    continue-on-error: true
+    continue-on-error: ${{ !inputs.stable-refresh }}
     outputs:
+      command: ${{ steps.stable_command.outcome }}
       waiting: ${{ steps.lastdb.outputs.waiting }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -177,6 +252,20 @@ jobs:
           channel: stable
           start: ${{ inputs.start-node }}
           manifest: ${{ inputs.manifest }}
+      - name: Verify the attested release
+        if: ${{ inputs.stable-refresh }}
+        env:
+          EXPECTED_TAG: ${{ needs.refresh.outputs.tag }}
+          EXPECTED_SOURCE: ${{ needs.refresh.outputs.revision }}
+          EXPECTED_DIGEST: ${{ needs.refresh.outputs.sha256 }}
+          ACTUAL_TAG: ${{ steps.lastdb.outputs.tag }}
+          ACTUAL_SOURCE: ${{ steps.lastdb.outputs.revision }}
+          ACTUAL_DIGEST: ${{ steps.lastdb.outputs.sha256 }}
+          COMPATIBLE: ${{ steps.lastdb.outputs.compatible }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" = "$GITHUB_SHA" && "$COMPATIBLE" = true ]]
+          [[ "$ACTUAL_TAG" = "$EXPECTED_TAG" && "$ACTUAL_SOURCE" = "$EXPECTED_SOURCE" && "$ACTUAL_DIGEST" = "$EXPECTED_DIGEST" ]]
       - name: Waiting for Homebrew stable
         if: ${{ steps.lastdb.outputs.compatible != 'true' }}
         env:
@@ -203,6 +292,7 @@ jobs:
           # Non-login shell: keep setup-python / setup-bun PATH (macOS login shells prefer Homebrew).
           bash -c "$SETUP_COMMAND"
       - name: Release gate command
+        id: stable_command
         if: ${{ steps.lastdb.outputs.compatible == 'true' }}
         env:
           LASTDB_BIN: ${{ steps.lastdb.outputs.bin }}
@@ -230,12 +320,13 @@ jobs:
 
   required:
     name: ${{ inputs.required-job-name }}
-    needs: [development, release]
+    needs: [refresh, development, release]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 6
     steps:
       - name: Require the development gate
+        if: ${{ !inputs.stable-refresh }}
         env:
           DEVELOPMENT: ${{ needs.development.result }}
           RELEASE: ${{ needs.release.result }}
@@ -246,3 +337,50 @@ jobs:
           # release is continue-on-error; success or failure both leave the merge gate green.
           # A waiting stable lane reports success.
           test "$RELEASE" = success -o "$RELEASE" = failure
+
+      - name: Confirm the stable command
+        if: ${{ inputs.stable-refresh }}
+        env:
+          PLAN: ${{ needs.refresh.result }}
+          MODE: ${{ needs.refresh.outputs.mode }}
+          RELEASE: ${{ needs.release.result }}
+          OPERATION: ${{ needs.release.outputs.command }}
+        run: |
+          set -euo pipefail
+          [[ "$PLAN" = success ]]
+          case "$MODE" in
+            waiting|cached)
+              [[ "$RELEASE" = skipped ]]
+              echo "Stable $MODE. No new product result." >> "$GITHUB_STEP_SUMMARY" ;;
+            run)
+              [[ "$RELEASE" = success && "$OPERATION" = success ]] ;;
+            *) exit 1 ;;
+          esac
+      - name: Report a cached operation ${{ needs.refresh.outputs.prior }}
+        if: ${{ inputs.stable-refresh && needs.refresh.outputs.mode == 'cached' }}
+        env:
+          PRIOR: ${{ needs.refresh.outputs.prior }}
+        run: echo "[Previous operation]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$PRIOR)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Report an incompatible app API
+        if: ${{ inputs.stable-refresh && needs.refresh.outputs.mode == 'waiting' }}
+        run: echo "Waiting for a compatible stable release." >> "$GITHUB_STEP_SUMMARY"
+      - name: Check for release drift
+        id: latest
+        if: ${{ inputs.stable-refresh && needs.refresh.outputs.mode == 'run' }}
+        uses: EdgeVector/.github/stable-recheck@1cf5f26c90944df388c51bada850428fbc2f5ef5
+      - name: Bind the successful command to this release and app revision ${{ needs.refresh.outputs.sha256 }}
+        if: ${{ inputs.stable-refresh && needs.refresh.outputs.mode == 'run' }}
+        env:
+          FIRST: ${{ needs.refresh.outputs.tag }} ${{ needs.refresh.outputs.revision }} ${{ needs.refresh.outputs.sha256 }}
+          LAST: ${{ steps.latest.outputs.tag }} ${{ steps.latest.outputs.revision }} ${{ steps.latest.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$FIRST" = "$LAST" ]] || { echo "::error::Stable release changed during requalification"; exit 1; }
+          echo "$GITHUB_RUN_ID" > "$RUNNER_TEMP/stable-success"
+          echo "Stable command passed for $GITHUB_SHA · $LAST" >> "$GITHUB_STEP_SUMMARY"
+      - name: Remember this successful operation
+        if: ${{ inputs.stable-refresh && needs.refresh.outputs.mode == 'run' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: ${{ needs.refresh.outputs.key }}
+          path: ${{ runner.temp }}/stable-success
