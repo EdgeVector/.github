@@ -76,8 +76,12 @@ def python_commands(lines):
         tree = ast.parse("\n".join(lines))
     except SyntaxError:
         return
+    launchers = {"run", "execute", "system", "popen", "Popen", "call", "check_output", "check_call",
+                 "getoutput", "getstatusoutput", "create_subprocess_shell"}
     names = defaultdict(set)
     for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module in ("subprocess", "asyncio", "os"):
+            launchers.update(item.asname for item in node.names if item.asname and item.name in launchers)
         if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant):
             for target in node.targets:
                 if isinstance(target, ast.Name) and isinstance(node.value.value, str):
@@ -89,8 +93,10 @@ def python_commands(lines):
             name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
             if name in ("print", "debug", "info", "warning", "error"):
                 continue
-            command = name in ("run", "execute", "system", "popen", "Popen", "call", "check_output", "check_call")
+            command = name in launchers
             args = node.args
+            if command and not args:
+                args = [kw.value for kw in node.keywords if kw.arg in ("args", "cmd", "command")]
         elif isinstance(node, (ast.List, ast.Tuple)):
             args = node.elts
         else:
