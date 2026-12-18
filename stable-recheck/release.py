@@ -48,8 +48,8 @@ def asset(release: dict, name: str) -> dict:
     return files[0]
 
 
-def verified_release() -> tuple[str, str, str, int]:
-    release = published()
+def verified_manifest(release: dict) -> dict:
+    """Authenticate a public tap release before using its archive or binary hashes."""
     tag = release["tag_name"]
     metadata = asset(release, MANIFEST)
     require(0 < metadata["size"] <= 1_048_576, "invalid manifest size")
@@ -108,7 +108,19 @@ def verified_release() -> tuple[str, str, str, int]:
         and "sha256:" + digest == uploaded["digest"],
         "tap archive differs from the attested manifest",
     )
-    return tag, revision, digest, compat.app_api_for_revision(revision)
+    return document
+
+
+def verified_release() -> tuple[str, str, str, int]:
+    release = published()
+    document = verified_manifest(release)
+    revision = document["source_git_oid"]
+    return (
+        release["tag_name"],
+        revision,
+        document["artifact"]["sha256"],
+        compat.app_api_for_revision(revision),
+    )
 
 
 def main() -> None:

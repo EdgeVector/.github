@@ -1,0 +1,49 @@
+name: Verify this app's public stable install
+description: Install the signed release of the calling app on a clean hosted Mac using the promoted Homebrew package.
+inputs:
+  operation:
+    description: install for a new customer, upgrade to retain a signed install through a same-format CLI update and rollback
+    default: install
+outputs:
+  ready:
+    description: True only after the installed app passed its probe on a compatible release.
+    value: ${{ steps.verify.outputs.ready }}
+  revision:
+    description: The attested native source revision for selecting a matching released SDK.
+    value: ${{ steps.plan.outputs.revision }}
+runs:
+  using: composite
+  steps:
+    - name: Select the attested release for this app
+      id: plan
+      shell: bash
+      env:
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        OPERATION: ${{ inputs.operation }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == macOS && "$(uname -m)" == arm64 ]]
+        [[ "$GITHUB_EVENT_NAME" == schedule || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]
+        [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+        python3 -IB "$GITHUB_ACTION_PATH/plan.py"
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      if: steps.plan.outputs.compatible == 'true'
+      with:
+        bun-version: '1.3.10'
+    - name: Install from the signed stable catalog and check the receipt
+      id: verify
+      if: steps.plan.outputs.compatible == 'true'
+      shell: bash
+      env:
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        PLAN: ${{ steps.plan.outputs.directory }}
+        OPERATION: ${{ inputs.operation }}
+      run: bash "$GITHUB_ACTION_PATH/install.sh"
+    - name: Require the same promoted release after the operation
+      if: steps.verify.outputs.ready == 'true'
+      shell: bash
+      env:
+        PLAN: ${{ steps.plan.outputs.directory }}
+        GH_TOKEN: ${{ github.token }}
+      run: python3 -IB "$GITHUB_ACTION_PATH/plan.py" confirm
