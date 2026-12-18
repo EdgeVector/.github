@@ -1,5 +1,5 @@
 name: Repository layer check
-description: Check CI references, Git inputs, package metadata, publication boundaries and live operations against the repository layer policy.
+description: Check CI references, signed app inputs, Git sources, package metadata, publication boundaries and live operations against the repository layer policy.
 inputs:
   fail-on-findings:
     description: "true makes the job fail when the check finds something. The default reports warnings only."

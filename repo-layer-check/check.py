@@ -8,6 +8,7 @@ See README.md for roles, boundaries and limits of static detection.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -19,6 +20,11 @@ try:
     import tomllib
 except ModuleNotFoundError:  # Python < 3.11
     tomllib = None
+
+# Always load the helper from this pinned action, never from the caller's checkout.
+_spec = importlib.util.spec_from_file_location("registry_inputs", Path(__file__).with_name("registry_inputs.py"))
+registry_inputs = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(registry_inputs)
 
 CONFIG = ".ci-layer.toml"
 LAYERS = ("library", "core", "cloud", "registry", "distribution", "app", "tool", "outside")
@@ -47,6 +53,7 @@ MESSAGES = {
     "L1-name": "repository is outside the declared dependencies",
     "L2-publisher": "a publication destination is not a build input",
     "L2-dispatch": "another repository owns its workflow triggers",
+    "L2-app": "use an owned sample below the app layer or declare the signed app input in the app repository",
     "L2-live": "use a local signed contract here and run the live operation at its owner",
 }
 
@@ -124,9 +131,18 @@ def policy():
             data[key] = set(values)
         else:
             data[key] = {v.split("/")[-1].lower() for v in values}
-    manifest = Path("lastdb-app.json")
-    if manifest.is_file() and data["layer"] == "app":
-        deps = json.loads(manifest.read_text()).get("dependencies", {})
+    if data["registry_apps"] and data["layer"] not in ("app", "tool"):
+        raise ValueError("only apps and tools may declare signed app inputs")
+    if data["layer"] == "app":
+        lines = read_lines("lastdb-app.json")
+        if not lines:
+            raise ValueError("missing or unreadable app manifest")
+        manifest = json.loads("\n".join(lines))
+        app_id = manifest.get("app_id")
+        if not isinstance(app_id, str) or not registry_inputs.APP.fullmatch(app_id):
+            raise ValueError("missing or invalid app_id")
+        data["registry_apps"].add(app_id)
+        deps = manifest.get("dependencies", {})
         if not isinstance(deps, dict):
             raise ValueError("app dependencies must be an object")
         data["registry_apps"].update(key.lower() for key in deps)
@@ -199,13 +215,16 @@ def package_source(line, ref):
 
 def scan(own, data):
     found = []
+    app_files = {}
     for path in git("ls-files", "-z").split("\0"):
         if not path:
             continue
         file = Path(path)
         package = (file.name in PACKAGES or file.name.endswith(".lock") or
                    (file.name.startswith("requirements") and file.suffix == ".txt"))
-        if not (path.startswith(CI_PREFIXES) or path in CI_FILES or package):
+        primary = path.startswith(CI_PREFIXES) or path in CI_FILES or package
+        nested = "scripts" in file.parts and path.endswith(registry_inputs.SUFFIXES)
+        if not primary and not nested:
             continue
         if any(part + "/" in SKIP_DIRS for part in file.parts) or path.endswith(SKIP_SUFFIX):
             continue
@@ -213,6 +232,15 @@ def scan(own, data):
         if lines is None:
             if package or path == ".gitmodules" or path.startswith(".github/workflows/"):
                 found.append(("L0-config", path, 1, "", "cannot inspect tracked input"))
+            continue
+        if path.endswith(".py") or file.name == "package.json":
+            app_files[path] = lines
+        elif path.endswith(registry_inputs.SUFFIXES) or path in CI_FILES:
+            app_files[path] = [""] * len(lines)
+            for index, line in commands(lines, package):
+                if not COMMENT_START.match(line) and not excepted(lines, index):
+                    app_files[path][index] = line
+        if not primary:
             continue
         for index, line in commands(lines, package):
             if COMMENT_START.match(line) or (not package and excepted(lines, index)):
@@ -240,6 +268,10 @@ def scan(own, data):
                 parsed += " " + lines[index + 1].strip()
             if not package and service_access(parsed, data["layer"]):
                 found.append(("L2-live", path, index + 1, "", "hosted operation"))
+    for finding in registry_inputs.findings(app_files, data):
+        _, path, line, _, _ = finding
+        if not path.endswith(".py") or not excepted(app_files[path], line - 1):
+            found.append(finding)
     return sorted(found)
 
 
@@ -261,7 +293,7 @@ def main() -> int:
     severity = "error" if blocking else "warning"
     for rule, path, number, name, text in findings:
         shown = text if len(text) <= 160 else text[:157] + "..."
-        target = f"EdgeVector/{name}: " if name else ""
+        target = f"App {name}: " if rule == "L2-app" else f"EdgeVector/{name}: " if name else ""
         print(f"::{severity} file={path},line={number},title=repo-layer-check {rule}::{target}{MESSAGES[rule]}: {shown}".replace("\r", " "))
 
     out = ["## repo-layer-check", ""]
@@ -278,8 +310,8 @@ def main() -> int:
             counts[rule] = counts.get(rule, 0) + 1
         names = sorted({f[3] for f in findings if f[3]})
         out.append(("Blocking. " if blocking else "Warnings only. ") + ", ".join(f"{r}: {n}" for r, n in sorted(counts.items())) + "."
-                   + (f" Repositories reached: {', '.join(names)}." if names else ""))
-        out += ["", "| Rule | Repository | File | Line | Matched |", "|---|---|---|---|---|"]
+                   + (f" Inputs reached: {', '.join(names)}." if names else ""))
+        out += ["", "| Rule | Input | File | Line | Matched |", "|---|---|---|---|---|"]
         for rule, path, number, name, text in findings[:200]:
             cell = text.replace("|", "\\|").replace("`", "'")
             cell = cell if len(cell) <= 100 else cell[:97] + "..."
