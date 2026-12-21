@@ -22,20 +22,18 @@ def version(tag: str) -> tuple[int, ...]:
 
 def previous_pair(current: dict, directory: Path) -> None:
     """Use only an earlier signed package that can read the same home."""
-    rows = json.loads(run("api", f"repos/{compat.HOMEBREW_REPO}/releases?per_page=100"))
+    pages = json.loads(run("api", f"repos/{compat.HOMEBREW_REPO}/releases?per_page=100",
+                           "--paginate", "--slurp"))
+    rows = [row for page in pages for row in page]
     current_version = version(current["tag_name"])
-    formats = re.compile(r"Home format ([0-9]+), API")
-    match = formats.search(current["body"])
-    require(match, "current release omits home format")
     candidates = [
         row for row in rows
         if not row["draft"] and not row["prerelease"]
         and row["author"]["login"] == "github-actions[bot]"
         and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", row["tag_name"])
         and version(row["tag_name"]) < current_version
-        and match[0] in (row["body"] or "")
     ]
-    require(candidates, "no earlier stable release with the current home format")
+    require(candidates, "no earlier signed stable release")
     prior = max(candidates, key=lambda row: version(row["tag_name"]))
     old = verified_manifest(prior)
     run("release", "download", prior["tag_name"], "-R", compat.HOMEBREW_REPO,
@@ -48,7 +46,7 @@ def previous_pair(current: dict, directory: Path) -> None:
     subprocess.run(["tar", "-xzf", str(archive), "-C", str(target)], check=True)
     (cli,) = target.rglob("lastdb")
     (directory / "prior.json").write_text(json.dumps({
-        "version": old["version"], "format": match[1], "pair": str(cli.parent),
+        "version": old["version"], "pair": str(cli.parent),
     }))
 
 

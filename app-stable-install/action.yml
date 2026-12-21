@@ -2,7 +2,7 @@ name: Verify this app's public stable install
 description: Install the signed release of the calling app on a clean hosted Mac using the promoted Homebrew package.
 inputs:
   operation:
-    description: install for a new customer, upgrade to retain a signed install through a same-format CLI update and rollback
+    description: install for a new customer, upgrade to retain a signed install through a compatible CLI update and rollback
     default: install
 outputs:
   ready:

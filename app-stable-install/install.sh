@@ -61,11 +61,7 @@ case "$OPERATION" in
     upgrade)
         previous="$(jq -er .version "$PLAN/prior.json")"
         old="$(jq -er .pair "$PLAN/prior.json")"
-        format="$(jq -er .format "$PLAN/prior.json")"
-        for dir in "$old" "$pair"; do
-            accepted="$("$dir/lastdbd" --accepted-home-format)"
-            [[ "${accepted%%$'\n'*}" == "format=$format" ]] || exit 1
-        done
+        python3 -IB "$GITHUB_ACTION_PATH/pair.py" --previous "$old" --candidate "$pair"
         "$old/lastdb" service install --json >/dev/null
         export PATH="$HOME/.local/bin:$PATH"
         wait_for_release "$previous"
