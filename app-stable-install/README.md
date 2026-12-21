@@ -6,8 +6,10 @@ a checkout of the default branch commit with persisted credentials disabled.
 The app ID and required API come from that checkout's lastdb-app.json.
 
 The default operation installs the promoted Homebrew formula and the signed
-stable app. The upgrade operation starts on a separate clean runner with the
-previous signed CLI using the same home format. It requires the same installed
+stable app. Homebrew must install that promoted release. A tap formula that
+has moved ahead of it fails before setup or upgrade. The upgrade operation
+starts on a separate clean runner with the previous signed CLI using the same
+home format. It requires the same installed
 app revision and a passing probe before and after update and rollback. Missing
 compatible history fails the upgrade operation. Neither operation promotes a
 release. The existing source product checks remain independent.

@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Use only a fresh, disposable GitHub-hosted Mac. No publisher credentials.
+# The macOS runner's bash is 3.2. A failing `[[ ]]` does not stop that shell
+# under `set -e`, so each assertion exits itself.
 set -euo pipefail
 exec </dev/null
-[[ "$RUNNER_ENVIRONMENT" == github-hosted && ! -e "$HOME/.lastdb" ]]
+[[ "$RUNNER_ENVIRONMENT" == github-hosted && ! -e "$HOME/.lastdb" ]] || exit 1
 for label in com.edgevector.lastdbd com.edgevector.lastdb-app-registry; do
-    [[ ! -e "$HOME/Library/LaunchAgents/$label.plist" ]]
+    [[ ! -e "$HOME/Library/LaunchAgents/$label.plist" ]] || exit 1
     if launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; then exit 1; fi
 done
 
@@ -15,7 +17,11 @@ brew install edgevector/lastdb/lastdb
 pair="$(brew --prefix lastdb)/bin"
 for bin in lastdb lastdbd; do
     expected="$(jq -er --arg bin "$bin" '.binaries[] | select(.name == $bin) | .sha256' "$PLAN/release.json")"
-    [[ "$(shasum -a 256 "$pair/$bin" | cut -d' ' -f1)" == "$expected" ]]
+    have="$(shasum -a 256 "$pair/$bin" | cut -d' ' -f1)"
+    if [[ "$have" != "$expected" ]]; then
+        echo "Homebrew $bin does not match promoted LastDB $version ($("$pair/$bin" --version))" >&2
+        exit 1
+    fi
 done
 
 wait_for_release() {
@@ -49,7 +55,7 @@ case "$OPERATION" in
         revision="$(jq -er --arg app "$app" '
             select(.ready and .app.id == $app and .app.state == "ready" and .app.channel == "stable")
             | .app.revision' "$PLAN/setup.json")"
-        [[ "$(installed_revision)" == "$revision" ]]
+        [[ "$(installed_revision)" == "$revision" ]] || exit 1
         echo "Signed stable $app at $revision passed the installed probe on $version." >> "$GITHUB_STEP_SUMMARY"
         ;;
     upgrade)
@@ -58,7 +64,7 @@ case "$OPERATION" in
         format="$(jq -er .format "$PLAN/prior.json")"
         for dir in "$old" "$pair"; do
             accepted="$("$dir/lastdbd" --accepted-home-format)"
-            [[ "${accepted%%$'\n'*}" == "format=$format" ]]
+            [[ "${accepted%%$'\n'*}" == "format=$format" ]] || exit 1
         done
         "$old/lastdb" service install --json >/dev/null
         export PATH="$HOME/.local/bin:$PATH"
@@ -67,10 +73,10 @@ case "$OPERATION" in
         revision="$(installed_revision)"
         lastdb upgrade --pair "$pair" --json >/dev/null
         wait_for_release "$version"
-        [[ "$(installed_revision)" == "$revision" ]]
+        [[ "$(installed_revision)" == "$revision" ]] || exit 1
         lastdb upgrade --rollback --json >/dev/null
         wait_for_release "$previous"
-        [[ "$(installed_revision)" == "$revision" ]]
+        [[ "$(installed_revision)" == "$revision" ]] || exit 1
         echo "Signed stable $app retained $revision through $previous → $version → $previous." >> "$GITHUB_STEP_SUMMARY"
         ;;
     *) exit 1 ;;
