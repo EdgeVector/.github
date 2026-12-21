@@ -56,6 +56,11 @@ def main() -> None:
     if sys.argv[1:] == ["confirm"]:
         first = json.loads((Path(os.environ["PLAN"]) / "release.json").read_text())
         require(document == first, "the promoted release changed during installation")
+        print("app_installation_verified " + json.dumps({
+            "schema": "lastdb.app.install.outcome/v1", "state": "verified",
+            "version": document["version"], "native_source": document["source_git_oid"],
+            "operation": os.environ["OPERATION"],
+        }, sort_keys=True))
         return
 
     manifest = Path("lastdb-app.json")
