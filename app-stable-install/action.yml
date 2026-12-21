@@ -46,4 +46,5 @@ runs:
       env:
         PLAN: ${{ steps.plan.outputs.directory }}
         GH_TOKEN: ${{ github.token }}
+        OPERATION: ${{ inputs.operation }}
       run: python3 -IB "$GITHUB_ACTION_PATH/plan.py" confirm
