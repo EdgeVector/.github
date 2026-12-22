@@ -54,26 +54,29 @@ def npm_version(deps, files, read):
     return version
 
 
-def cargo_version(deps, read, directory):
+def cargo_versions(deps, read, directory):
+    # Cargo resolves the client's exact API requirement during the locked
+    # build. Client and contract version numbers can legitimately differ.
     packages = tomllib.loads(read(directory + "Cargo.lock"))["package"]
-    versions = set()
+    locked = {}
     for name in RUST:
-        spec = deps.get(name)
-        # A client-only app uses the API transitively. Its lock still needs
-        # the exact contract release paired with that client.
+        matches = [p for p in packages if p["name"] == name]
+        require(len(matches) == 1 and re.fullmatch(VERSION, matches[0]["version"])
+                and matches[0]["source"] == "registry+https://github.com/rust-lang/crates.io-index"
+                and re.fullmatch("[0-9a-f]{64}", matches[0]["checksum"]), f"lock one crates.io release of {name}")
+        locked[name] = matches[0]
         if name == "lastdb_api" and name not in deps:
-            spec = "=" + next(iter(versions))
+            continue  # Client-only consumers get this contract transitively.
+        spec = deps.get(name)
         if isinstance(spec, dict):
             require(set(spec) <= {"version", "features", "default-features"}, "use crates.io for both SDK crates")
             spec = spec.get("version")
-        require(isinstance(spec, str) and re.fullmatch("=" + VERSION, spec), f"pin {name} with =X.Y.Z")
-        matches = [p for p in packages if p["name"] == name]
-        require(len(matches) == 1 and matches[0]["version"] == spec[1:]
-                and matches[0]["source"] == "registry+https://github.com/rust-lang/crates.io-index"
-                and re.fullmatch("[0-9a-f]{64}", matches[0]["checksum"]), f"lock one matching crates.io release of {name}")
-        versions.add(spec[1:])
-    require(len(versions) == 1, "upgrade lastdb_app_client and lastdb_api together")
-    return versions.pop()
+        require(spec == "=" + locked[name]["version"], f"pin {name} to its locked =X.Y.Z")
+    client, api = locked["lastdb_app_client"], locked["lastdb_api"]
+    links = [dep for dep in client["dependencies"] if dep.split(" ")[0] == "lastdb_api"]
+    require(links in (["lastdb_api"], ["lastdb_api " + api["version"]]),
+            "resolve the SDK client's contract using the locked API crate")
+    return {"cargo": client["version"], "lastdb_api": api["version"]}
 
 
 def python_pin(api, read):
@@ -108,8 +111,8 @@ def inspect_app(files, read):
             continue
         rust = tomllib.loads(read(name)).get("dependencies", {})
         if set(rust).intersection(RUST):
-            version = cargo_version(rust, read, name.removesuffix("Cargo.toml"))
-            require(versions.setdefault("cargo", version) == version, "align app crates at one SDK release")
+            for key, version in cargo_versions(rust, read, name.removesuffix("Cargo.toml")).items():
+                require(versions.setdefault(key, version) == version, "align client and contract pins across app crates")
     generated = None
     if PYTHON in files:
         generated, versions["python"] = python_pin(api, read)

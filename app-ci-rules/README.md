@@ -46,8 +46,12 @@ installation or prove client compatibility. Keep the product gates for that.
   with a text Bun or npm lock. Both the root request and the registry entry
   must agree, with SHA-512 integrity.
 - Each app Cargo manifest that uses the SDK needs its own lock. Use a
-  crates.io `=X.Y.Z` client and matching API crate. A client-only app can
-  rely on its transitive API. Both locked crates need checksums.
+  crates.io `=X.Y.Z` client. Pin any direct API dependency to the contract
+  the client requires. For example, client 7.10.0 requires API crate 7.9.0.
+  The lock must contain one checksummed copy of each with the dependency
+  edge between them. Cargo validates the published requirement during the
+  locked build. Client-only apps can use the transitive API. The weekly
+  candidate version applies to the client. Report the API crate separately.
 - For generated Python, track the full generator SHA, output and API in
   `lastdb-python-sdk.json`. Keep the byte-for-byte generator check in app CI.
   A CLI-only app can have an empty SDK map. An app helper installed from a
@@ -80,7 +84,7 @@ review with runtime evidence marked unknown. The optional online mode uses
 `gh` to read CI metadata for the exact commit. No app code is invoked.
 
 The command outputs JSON and returns 1 until the cohort matches exactly,
-the apps target the requested API, all registry SDK pins equal the candidate,
+the apps target the requested API, all registry client pins equal the candidate,
 skill declarations are present, and required CI plus the actual nightly and
 stable commands passed. A neutral stable wait or an unavailable run is
 unconfirmed. An older pin at or above the guide baseline is an upgrade
