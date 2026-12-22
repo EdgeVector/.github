@@ -5,6 +5,12 @@ inputs:
     description: install for a new customer, upgrade to retain a signed install through a compatible CLI update and rollback
     default: install
 outputs:
+  installed-skills:
+    description: Number of discoverable skills with readable content for the signed app.
+    value: ${{ steps.verify.outputs.installed-skills }}
+  installed-sha:
+    description: Source revision of the signed app, separate from the native release.
+    value: ${{ steps.verify.outputs.installed-sha }}
   ready:
     description: True only after the installed app passed its probe on a compatible release.
     value: ${{ steps.verify.outputs.ready }}
