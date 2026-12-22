@@ -9,7 +9,9 @@ job unless `fail-on-findings: "true"` is set (a later change per repo).
 | R1-route | a raw node route (`/api/...`, `/v1/...`) in a CI script (`.github/`, `scripts/`, `ci/`) |
 | R1-error | matching on node error text (`alternate key filling`) |
 | R2-start | a workflow or CI script that starts `lastdbd` or downloads the nightly, in a file with no `lastdb dev` |
-| R3-vendor | a vendored SDK folder (`vendor/lastdb-app-sdk`). A copied Rust client is added when the crate exists |
+| R3-vendor | a vendored SDK folder (`vendor/lastdb-app-sdk`). Includes Rust client and API source trees |
+| R3-pin | an SDK import without a runtime pin, mismatched lockfile, unpaired Rust release or invalid generated-client descriptor |
+| R1-transport | a literal app route passed to a transport in source code |
 | R4-trigger | a workflow with no `pull_request`, `workflow_dispatch` or `workflow_call` trigger |
 | R4-main | an `if:` that limits a job to `main` |
 
@@ -32,3 +34,29 @@ Comment-only lines are not scanned.
 Write `app-ci-rules-ok: <reason>` in a comment on the matched line or the line above. A reason is required.
 A finding about a whole file (R4-trigger) takes the line anywhere in that file.
 The vendored folder (R3-vendor) takes the line in a root file `.app-ci-rules`.
+
+## SDK inventory
+
+Run with Python 3.11+ on a clean checkout. The action emits the
+`sdk-inventory` JSON output and includes it in the summary. A failed parse
+is a finding and produces no inventory. Source counts do not establish an
+installation or prove client compatibility. Keep the product gates for that.
+
+- Use exact `@lastdb/app-sdk` production dependencies in the root package
+  with a text Bun or npm lock. Both the root request and the registry entry
+  must agree, with SHA-512 integrity.
+- Each app Cargo manifest that uses the SDK needs its own lock. Use a
+  crates.io `=X.Y.Z` client and matching API crate. A client-only app can
+  rely on its transitive API. Both locked crates need checksums.
+- For generated Python, track the full generator SHA, output and API in
+  `lastdb-python-sdk.json`. Keep the byte-for-byte generator check in app CI.
+  A CLI-only app can have an empty SDK map. An app helper installed from a
+  signed registry dependency is separate from the runtime SDK.
+- Each declared skill must have a tracked, nonempty `skills/<name>/SKILL.md`.
+  The weekly review tracks missing declarations separately.
+
+This is static analysis. It checks literal imports, recognizable SDK
+directories, generated-file markers and direct transport calls. Review
+computed routes and renamed copies separately. Use a line-specific exception
+for a CI-only import supplied by a verified release, with its reason on the
+preceding line. Runtime dependency pins and lockfile validation always apply.
