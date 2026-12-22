@@ -60,3 +60,36 @@ directories, generated-file markers and direct transport calls. Review
 computed routes and renamed copies separately. Use a line-specific exception
 for a CI-only import supplied by a verified release, with its reason on the
 preceding line. Runtime dependency pins and lockfile validation always apply.
+
+## Weekly SDK review
+
+Run the following from a trusted operator checkout of this repository,
+with clean app checkouts named after their repositories. Keep the report
+outside Git. This is an operator command. App CI reads only its own source.
+
+```sh
+python3 app-ci-rules/review.py --baseline "$CORE/contracts/sdk-baseline.json" \
+    --candidate "$SDK_VERSION" --github-owner "$OWNER" \
+    --expect "$ACTIVE_APP_IDS" "$APPS"/*
+```
+
+Use the active app IDs from the inventory as a comma-separated list.
+Pass the directories of active apps only. Report tool and historical CI
+fixtures separately. Omit `--github-owner` for a local manifest and lock
+review with runtime evidence marked unknown. The optional online mode uses
+`gh` to read CI metadata for the exact commit. No app code is invoked.
+
+The command outputs JSON and returns 1 until the cohort matches exactly,
+the apps target the requested API, all registry SDK pins equal the candidate,
+skill declarations are present, and required CI plus the actual nightly and
+stable commands passed. A neutral stable wait or an unavailable run is
+unconfirmed. An older pin at or above the guide baseline is an upgrade
+candidate, not proof of an incompatible app.
+
+Each Monday select one SDK version with verified public downloads for all
+three packages. Check provenance and the released App API before running the
+comparison. For an urgent fix, repeat immediately. Use existing update PRs
+and their product runs. Keep the previous starter through partial rollout.
+Compare each signed installation's skill count and SHA to that revision's
+source inventory separately. The report cannot promote or publish anything.
+After review, change the baseline, scaffold, guides and examples together.
