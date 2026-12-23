@@ -1,6 +1,6 @@
 name: App LastDB gates
 
-# Reusable development + release gates for LastDB apps (Tom, 2026-12-15).
+# Reusable development + release gates for LastDB apps.
 # Development: newest signed DEV nightly — required for merges.
 # Release: Homebrew stable — waits neutrally when lastdb-app.json app_api_version
 # is ahead of stable's APP_API_VERSION ("waiting for stable: needs X, stable has Y").

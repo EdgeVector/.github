@@ -2,7 +2,7 @@
 # Start a released LastDB on a fresh empty home. CHANNEL picks the release:
 #   nightly  the newest signed DEV nightly. Development gate: required for merges.
 #   stable   Homebrew stable. Release gate: waits neutrally when the app's
-#            app_api_version is ahead of what stable serves (Tom, 2026-12-15).
+#            app_api_version is ahead of what stable serves.
 # Never a pinned release. When the app declares app_api_version in lastdb-app.json,
 # this script compares it with the release's APP_API_VERSION from source. A stable
 # mismatch prints "waiting for stable: needs X, stable has Y", sets compatible=false,
@@ -11,8 +11,8 @@
 # clean stop sends SIGTERM to the pid output.
 set -euo pipefail
 
-# LastDB releases only the Apple silicon build since EdgeVector/lastdb #1985
-# (Tom, 2026-11-29). Run the caller's job on an Apple silicon macOS runner.
+# LastDB releases only the Apple silicon build since EdgeVector/lastdb #1985.
+# Run the caller's job on an Apple silicon macOS runner.
 asset=lastdb-aarch64-apple-darwin
 if [ "$(uname -s)-$(uname -m)" != "Darwin-arm64" ]; then
   echo "lastdb-node: LastDB releases ship only $asset; run this job on runs-on: macos-15" >&2
