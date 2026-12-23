@@ -1,34 +1,49 @@
 # Contributing to EdgeVector projects
 
-Thanks for helping. This guide applies to every EdgeVector repository that has
-no CONTRIBUTING.md of its own.
+EdgeVector projects are open source: read them, build them, fork them and ship
+them under their licenses. Changes to these repositories come from the
+maintainers. The way to contribute is to **open an issue**. Tell us what is
+wrong or what you need, and a maintainer opens the pull request.
 
-- **Start with the repository's README.** It says what the project does, how to
-  run it, and which checks CI runs.
-- **LastDB itself** has a full guide: the
-  [LastDB contributing guide](https://github.com/EdgeVector/lastdb/blob/main/CONTRIBUTING.md)
-  covers prerequisites, building, the CI checks and release notes.
-- **Building an app on LastDB?** Follow the
-  [app developer guide](https://github.com/EdgeVector/lastdb/blob/main/docs/develop-app.md)
-  and [lastdb.com/developer](https://lastdb.com/developer).
+This guide applies to every EdgeVector repository that has no CONTRIBUTING.md
+of its own. Each repository's README says what the project does and how to run
+it.
 
-## Pull requests
+## Where to go
 
-1. Fork the repository, or push a branch if you have write access.
-2. Keep each pull request to one change and explain what changed and why.
-3. Open it against `main`. The required `ci-required` check must pass; a
-   maintainer reviews and merges.
+| You have | Go to |
+|---|---|
+| A bug, or a change you want | An issue in the repository concerned. If that repository has issues turned off, [open it in LastDB](https://github.com/EdgeVector/lastdb/issues/new/choose) and name the repository. |
+| A question | [LastDB Discussions, Q&A](https://github.com/EdgeVector/lastdb/discussions/categories/q-a) |
+| A security problem | Report it privately, as [SECURITY.md](SECURITY.md) describes |
 
-Do not add tests, build artifacts, logs or generated receipts. Show that a
-change works with the CI results, or with the commands you ran, in the pull
-request description.
+A good issue says what you ran, what you expected and what you got, with the
+exact error and the version you used. For a change request, describe the
+problem you have before the solution you want. A code snippet or a diff in the
+issue is welcome when it makes the point clearer. Leave out record data, keys,
+recovery phrases and tokens.
 
-## Questions, bugs and security
+## How changes land
 
-- Questions: [LastDB Discussions](https://github.com/EdgeVector/lastdb/discussions).
-- Bugs: open an issue in the repository the bug is in.
-- Security problems: report them privately, as [SECURITY.md](SECURITY.md) describes.
+A maintainer picks up the issue and opens a pull request that links it.
+Maintainers write most changes with coding agents, and a maintainer answers for
+every merge. The CI checks are the gate. There are no review bots.
 
-Everyone who takes part follows the [code of conduct](CODE_OF_CONDUCT.md).
-By contributing, you agree that your contributions are licensed under the
-repository's license (Apache-2.0 for EdgeVector projects).
+### Pull requests from outside
+
+We do not expect them, and you never need one to get a change in. They are not
+forbidden, but we may close one. We may ask you to move it to an issue, or
+write the change ourselves.
+
+## Guides
+
+- [LastDB contributing guide](https://github.com/EdgeVector/lastdb/blob/main/CONTRIBUTING.md):
+  how to report a LastDB problem, how changes land, how to build and run from
+  source, and the checks CI runs.
+- [App developer guide](https://github.com/EdgeVector/lastdb/blob/main/docs/develop-app.md):
+  how to build and publish an app on LastDB. You do not need the LastDB source
+  for that. See also [lastdb.com/developer](https://lastdb.com/developer).
+
+Everyone who takes part follows the [code of conduct](CODE_OF_CONDUCT.md). Code
+or text that you put in an issue, a discussion or a pull request is offered
+under the license of that repository (Apache-2.0 for EdgeVector projects).
