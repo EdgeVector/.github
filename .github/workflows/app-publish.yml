@@ -1,7 +1,7 @@
 name: App publish
 
-# Reusable next publish + Homebrew-stable qualification/promotion for LastDB apps
-# (Tom, 2026-12-15). Promotion is the release gate: when Homebrew stable's
+# Reusable next publish + Homebrew-stable qualification/promotion for LastDB apps.
+# Promotion is the release gate: when Homebrew stable's
 # APP_API_VERSION is behind lastdb-app.json app_api_version, app-promote-stable
 # reports "waiting for stable: needs X, stable has Y" and succeeds without
 # promoting. Pin by full commit SHA of EdgeVector/.github.
