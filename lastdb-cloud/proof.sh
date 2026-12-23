@@ -36,32 +36,30 @@ done
 create_json="$("$cli" --data-dir "$home" db create harness-proof --json)" || fail "db create failed"
 db="$(printf '%s\n' "$create_json" | jq -er '.id')" || fail "db create JSON missing .id: $create_json"
 
-# App API 5: SchemaRecordKeys is primary only (no alternates). No `source` on the body
-# (unknown_fields on nightly-20261215-a31034580). Match people share_node seed shape.
-jq -n '{isolated_copy: true, schema: {
+# Owner API 2: POST /api/v2/schemas/seed-system. The named database is a body
+# member. fields maps each name to its type. Success is SeedSystemSchemaReply.
+jq -n --arg db "$db" '{database: $db, isolated_copy: true, schema: {
   name: "HarnessNote",
   descriptive_name: "HarnessNote",
   purpose_statement: "Harness proof note.",
-  schema_type: "Hash",
   record_keys: {primary: {kind: "hash"}},
-  fields: ["id", "value"],
-  field_types: {id: "String", value: "String"},
-  field_descriptions: {id: "Harness proof note id.", value: "Harness proof note value."},
-  field_versions: {id: 1, value: 1}
+  fields: {
+    id: {type: "string", description: "Harness proof note id."},
+    value: {type: "string", description: "Harness proof note value."}
+  }
 }}' > "$home.schema.json"
 seed_json="$(curl -sS --unix-socket "$socket" -H 'X-LastDB-Client: lastdb-cloud-proof' \
   -H 'Content-Type: application/json' -X POST --data @"$home.schema.json" \
-  "http://localhost/api/databases/$db/schemas/seed-system")" || fail "seed-system curl failed"
-printf '%s\n' "$seed_json" | jq -e '.ok == true' > /dev/null \
+  "http://localhost/api/v2/schemas/seed-system")" || fail "seed-system curl failed"
+printf '%s\n' "$seed_json" | jq -e '.source == "system_seed" and (.system_seed_schema | type == "string" and length > 0)' > /dev/null \
   || fail "seed-system refused: $seed_json"
 
-# Nightly speaks `lastdb write` (WriteRequest). Homebrew stable 0.23 still speaks `mutate`.
+# Released LastDB speaks `lastdb write` (WriteRequest). Keep mutate for an older CLI.
 help="$("$cli" --help 2>&1 || true)"
 if grep -qE '(^| )write(,| |$)' <<<"$help"; then
-  jq -n --arg db "$db" '{mutations: [{
+  jq -n --arg db "$db" '{database: $db, mutations: [{
     schema: "HarnessNote",
     op: "create",
-    database: $db,
     key: {hash: "n1"},
     record: {id: "n1", value: "written through the harness relay"}
   }]}' > "$home.write.json"
