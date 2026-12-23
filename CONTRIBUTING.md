@@ -5,9 +5,8 @@ them under their licenses. Changes to these repositories come from the
 maintainers. The way to contribute is to **open an issue**. Tell us what is
 wrong or what you need, and a maintainer opens the pull request.
 
-This guide applies to every EdgeVector repository that has no CONTRIBUTING.md
-of its own. Each repository's README says what the project does and how to run
-it.
+This guide applies to every EdgeVector repository. Each repository's README
+says what the project does and how to run it.
 
 ## Where to go
 
@@ -38,8 +37,8 @@ write the change ourselves.
 ## Guides
 
 - [LastDB contributing guide](https://github.com/EdgeVector/lastdb/blob/main/CONTRIBUTING.md):
-  how to report a LastDB problem, how changes land, how to build and run from
-  source, and the checks CI runs.
+  how to build and run LastDB from source, where things are, and the checks CI
+  runs.
 - [App developer guide](https://github.com/EdgeVector/lastdb/blob/main/docs/develop-app.md):
   how to build and publish an app on LastDB. You do not need the LastDB source
   for that. See also [lastdb.com/developer](https://lastdb.com/developer).
