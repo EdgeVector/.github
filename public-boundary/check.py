@@ -68,6 +68,21 @@ USER_PATH_RE = re.compile(
 GH_URL_RE = re.compile(r"https://(?:github\.com|api\.github\.com/repos)/EdgeVector/([A-Za-z0-9_.-]+)")
 EDGEVECTOR_REF_RE = re.compile(r"\bEdgeVector/([A-Za-z0-9_.-]+)")
 SIBLING_PATH_RE = re.compile(rf"lastdb-apps/(?:{SIBLING_APP_IDS})/")
+# Internal process notes. A reader of a public repository cannot open the maintainers'
+# private records and does not know their machines, so public text states the rule itself.
+# The patterns are written so that this file does not match them.
+NOTE_RECORD_KINDS = "decision|design|papercut|closeout|checkpoint|reference"
+INTERNAL_NOTE_RES = (
+    ("a maintainer's name", re.compile(r"\b" "To" r"m\b")),
+    (
+        "a private record id",
+        re.compile(
+            rf"(?<![\w-])(?:{NOTE_RECORD_KINDS})(?:-[A-Za-z0-9_]+)*?"
+            r"(?:-20\d\d-\d\d-\d\d(?!\d)|-20\d{6}(?![\w-]))"
+        ),
+    ),
+    ("a particular install", re.compile(r"\balpha\s+(?:install|user\b)", re.I)),
+)
 
 
 def git(*args: str) -> bytes:
@@ -197,6 +212,14 @@ def scan_tree(allowed: set[tuple[str, str]], findings: list[str]) -> None:
                 findings.append(
                     f"{path}:{idx}: [developer-home-path] remove hardcoded /Users/<developer> path"
                 )
+            if (path, "internal-process-note") not in allowed:
+                for what, note_re in INTERNAL_NOTE_RES:
+                    m_note = note_re.search(line)
+                    if m_note:
+                        findings.append(
+                            f"{path}:{idx}: [internal-process-note] public text has {what} "
+                            f"(`{m_note.group(0)}`); state the rule itself or point at a public doc"
+                        )
             if (path, "private-repo-reference") not in allowed:
                 for m_gh in GH_URL_RE.finditer(line):
                     slug = m_gh.group(1).removesuffix(".git")

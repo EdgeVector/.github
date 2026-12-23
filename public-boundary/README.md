@@ -9,6 +9,11 @@ Enforces open/closed-source boundary and GitHub Actions supply-chain rules on pu
 - **`developer-home-path`**: Rejects hardcoded local `/Users/<developer>` paths.
 - **`private-repo-reference`**: Rejects clickable GitHub URLs to private/archived `EdgeVector` repositories across the tree and newly added references in `--base..--head` diffs.
 - **`hardcoded-sibling-app-path`**: Rejects newly added hardcoded sibling app directory paths under `lastdb-apps/<app>/` in product source (`src/`, `crates/`, `lib/`, `bin/`).
+- **`internal-process-note`**: Rejects internal process notes in tracked text: a
+  maintainer's first name, the id of a private record (a `decision-`, `design-`,
+  `papercut-`, `closeout-`, `checkpoint-` or `reference-` id that carries a date), and
+  mentions of one particular install or user of the alpha. State the rule itself, or point at a
+  public doc. A line that must keep one takes `public-boundary-ok: <reason>`.
 
 Base-branch policy exemptions (read exclusively from `--base`, never self-granted by a candidate PR) live in `.github/public-boundary-policy.json`:
 
