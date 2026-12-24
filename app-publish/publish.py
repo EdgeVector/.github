@@ -59,11 +59,39 @@ def load_manifest() -> tuple[Path, str, str]:
     return manifest_path, app_id, version
 
 
+def offer_profile(manifest_path: Path) -> None:
+    """A listed version sends no release, so its app profile is sent on its own.
+
+    The profile (display name, category, tags and skills of the manifest) is one per app and
+    is not part of a release, so it can change while the version stays the same. A private
+    app has no store entry.
+    """
+    if json.loads(manifest_path.read_text(encoding="utf-8")).get("audience") != "private":
+        set_output("send_profile", "true")
+
+
+def cli_env(raw_token: str, env_name: str, registry_api_url: str, apps_root: Path) -> dict[str, str]:
+    """The environment of a daemon-free `lastdb app publish` with the delegated key."""
+    env = {k: v for k, v in os.environ.items() if k not in STRIP_ENV_KEYS}
+    env["LASTDB_PUBLISH_KEY"] = raw_token
+    env["LASTDB_APPS_ROOT"] = str(apps_root)
+    if env_name == "dev":
+        raw_dev_json = dev_environments_raw()
+        if raw_dev_json and not env.get("LASTDB_DEV_ENVIRONMENTS_JSON", "").strip():
+            env["LASTDB_DEV_ENVIRONMENTS_JSON"] = raw_dev_json
+        if (
+            os.environ.get("LASTDB_REGISTRY_API_URL", "").strip()
+            and not env.get("LASTDB_APP_REGISTRY_URL", "").strip()
+        ):
+            env["LASTDB_APP_REGISTRY_URL"] = registry_api_url
+    return env
+
+
 def mode_check() -> None:
     channel = os.environ.get("PUBLISH_CHANNEL", "next").strip()
     if channel not in ("next", "stable"):
         raise SystemExit(f"{CALLER}: channel must be next or stable")
-    _, app_id, version = load_manifest()
+    manifest_path, app_id, version = load_manifest()
     qualify = parse_bool("QUALIFY_PRIVATE_NEXT", False, CALLER)
     if qualify:
         validate_qualification(channel)
@@ -112,6 +140,7 @@ def mode_check() -> None:
                         f"Already listed: `{app_id}` `{version}` on `{env_name}` `{channel}` at `{head_sha[:12]}`."
                     )
                     set_output("should_publish", "false")
+                    offer_profile(manifest_path)
                     if qualify:
                         set_output("qualify_existing", "true")
                     return
@@ -125,6 +154,7 @@ def mode_check() -> None:
                     f"at `{listed_sha[:12]}`; bump `version` in `lastdb-app.json` to publish `{head_sha[:12]}`."
                 )
                 set_output("should_publish", "false")
+                offer_profile(manifest_path)
                 return
 
     set_output("should_publish", "true")
@@ -177,7 +207,6 @@ def mode_publish() -> None:
     if qualify and env_name != "prod":
         raise SystemExit(f"{CALLER}: private next qualification requires a production registry key")
     registry_api_url = resolve_registry_api_url(env_name, CALLER)
-    raw_dev_json = dev_environments_raw() if env_name == "dev" else ""
     lastdb_bin = os.environ.get("LASTDB_BIN", "lastdb")
     lastdb_tag = os.environ.get("LASTDB_TAG", "unknown")
 
@@ -189,17 +218,7 @@ def mode_publish() -> None:
     empty_home.mkdir(mode=0o700)
     apps_root.mkdir(mode=0o700)
     try:
-        env = {k: v for k, v in os.environ.items() if k not in STRIP_ENV_KEYS}
-        env["LASTDB_PUBLISH_KEY"] = raw_token
-        env["LASTDB_APPS_ROOT"] = str(apps_root)
-        if env_name == "dev":
-            if raw_dev_json and not env.get("LASTDB_DEV_ENVIRONMENTS_JSON", "").strip():
-                env["LASTDB_DEV_ENVIRONMENTS_JSON"] = raw_dev_json
-            if (
-                os.environ.get("LASTDB_REGISTRY_API_URL", "").strip()
-                and not env.get("LASTDB_APP_REGISTRY_URL", "").strip()
-            ):
-                env["LASTDB_APP_REGISTRY_URL"] = registry_api_url
+        env = cli_env(raw_token, env_name, registry_api_url, apps_root)
         proc = subprocess.run(
             [
                 lastdb_bin,
@@ -249,14 +268,61 @@ def mode_publish() -> None:
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+def mode_profile() -> None:
+    """Send the app profile of the manifest with no release (`lastdb app publish --profile-only`).
+
+    A profile that is not stored is a warning: it never blocks a release or its promotion.
+    """
+    manifest_path, app_id, _ = load_manifest()
+    raw_token = os.environ.get("LASTDB_PUBLISH_KEY", "")
+    env_name, _, _ = decode_publish_key(raw_token, CALLER)
+    registry_api_url = resolve_registry_api_url(env_name, CALLER)
+    lastdb_bin = os.environ.get("LASTDB_BIN", "lastdb")
+    scratch_parent = os.environ.get("RUNNER_TEMP") or "/tmp"
+    with tempfile.TemporaryDirectory(prefix="ldb-app-profile-", dir=scratch_parent) as temporary:
+        empty_home = Path(temporary).resolve() / "home"
+        apps_root = Path(temporary).resolve() / "apps"
+        empty_home.mkdir(mode=0o700)
+        apps_root.mkdir(mode=0o700)
+        try:
+            proc = subprocess.run(
+                [lastdb_bin, "--data-dir", str(empty_home), "app", "publish", "--manifest",
+                 str(manifest_path), "--profile-only", "--json"],
+                env=cli_env(raw_token, env_name, registry_api_url, apps_root),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            code, out, err = proc.returncode, proc.stdout, proc.stderr.strip()
+        except subprocess.TimeoutExpired:
+            code, out, err = 124, "", "lastdb app publish --profile-only timed out"
+    if code != 0:
+        detail = err or out.strip()
+        if detail:
+            print(redact(detail), file=sys.stderr, flush=True)
+        print(f"::warning::{CALLER}: the app profile of {app_id} was not stored (exit {code})", flush=True)
+        write_summary(f"The app profile of `{app_id}` was **not stored** on `{env_name}`; see the job log.")
+        return
+    reply = decode_json("AppPublishJson", out, CALLER)
+    if reply["status"] != "stored":
+        raise SystemExit(f"{CALLER}: AppPublishJson status is {reply['status']!r}, expected 'stored'")
+    write_summary(
+        f"Stored the app profile of `{app_id}` on `{env_name}`: display name, category, tags and skills "
+        "from `lastdb-app.json`."
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=("check", "publish", "qualify-existing"), required=True)
+    parser.add_argument("--mode", choices=("check", "publish", "qualify-existing", "profile"), required=True)
     args = parser.parse_args()
     if args.mode == "check":
         mode_check()
     elif args.mode == "publish":
         mode_publish()
+    elif args.mode == "profile":
+        mode_profile()
     else:
         mode_qualify_existing()
     return 0

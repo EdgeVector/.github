@@ -79,7 +79,7 @@ runs:
 
     - name: Download and verify latest LastDB CLI (no daemon)
       id: lastdb
-      if: steps.check.outputs.should_publish == 'true' || steps.check.outputs.qualify_existing == 'true'
+      if: steps.check.outputs.should_publish == 'true' || steps.check.outputs.qualify_existing == 'true' || steps.check.outputs.send_profile == 'true'
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github-token }}
@@ -108,6 +108,18 @@ runs:
         QUALIFY_PRIVATE_NEXT: ${{ inputs.qualify-private-next }}
         INPUT_DEV_ENVIRONMENTS_JSON: ${{ inputs.dev-environments-json }}
       run: python3 "$GITHUB_ACTION_PATH/publish.py" --mode publish
+
+    # A release publish sends the profile itself. A version that is already listed sends none,
+    # so its profile (category, tags, skills) is sent here and can change between releases.
+    - name: Send the app profile of the already listed version
+      if: steps.check.outputs.send_profile == 'true'
+      shell: bash
+      env:
+        LASTDB_BIN: ${{ steps.lastdb.outputs.lastdb }}
+        LASTDB_PUBLISH_KEY: ${{ inputs.publish-key }}
+        PUBLISH_MANIFEST: ${{ inputs.manifest }}
+        INPUT_DEV_ENVIRONMENTS_JSON: ${{ inputs.dev-environments-json }}
+      run: python3 "$GITHUB_ACTION_PATH/publish.py" --mode profile
 
     - name: Qualify the already listed private release
       if: steps.check.outputs.qualify_existing == 'true'
