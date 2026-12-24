@@ -90,7 +90,7 @@ jobs:
         with:
           ref: ${{ inputs.checkout-ref || github.sha }}
           persist-credentials: false
-      - uses: EdgeVector/.github/app-publish@0cca8991c968c19081a94b0055307cfec788b798
+      - uses: EdgeVector/.github/app-publish@7cedced129c0af563f7a1634cd93da4c145006a6
         with:
           manifest: ${{ inputs.manifest }}
           channel: next
