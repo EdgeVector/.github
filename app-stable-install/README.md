@@ -19,3 +19,12 @@ release returns ready=true. The revision output identifies the attested native
 source for app-owned follow-up work. The workflow must check ready before using
 that output. The action uses the runner's disposable home. It must never run
 on a developer machine.
+
+After installation or rollback, compare the installed receipt with both
+`lastdb app skills list <app> --json` and the global discovery results. Open
+each skill with `show --json` and require matching metadata and nonempty
+Markdown. This action is for apps that ship skills. A missing skill set fails
+the operation. The outputs `installed-sha` and `installed-skills` identify
+the verified app release and count. Compare them to the source inventory
+only at that same app revision. The checkout can be ahead of signed stable.
+No skill content is logged or executed.

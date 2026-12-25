@@ -4,10 +4,15 @@ inputs:
   fail-on-findings:
     description: "true makes the job fail when a rule finds something. The default reports warnings only."
     default: "false"
+outputs:
+  sdk-inventory:
+    description: "SDK and skill declarations from the app checkout as JSON, empty if unavailable"
+    value: ${{ steps.scan.outputs.sdk-inventory }}
 runs:
   using: composite
   steps:
     - name: Scan the repository for the app CI rules
+      id: scan
       shell: bash
       env:
         APP_CI_RULES_FAIL: ${{ inputs.fail-on-findings }}
