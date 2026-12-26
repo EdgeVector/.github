@@ -30,7 +30,7 @@ encrypted before it leaves the device.
 - [**last-social**](https://github.com/EdgeVector/last-social): a family and friends feed.
 - [**lastsecrets**](https://github.com/EdgeVector/lastsecrets): keep secrets in LastDB and use them by reference.
 - [**lastseek**](https://github.com/EdgeVector/lastseek): semantic search for the schemas your apps choose.
-- [**shipyard**](https://github.com/EdgeVector/shipyard), [**situations**](https://github.com/EdgeVector/situations), [**papercuts**](https://github.com/EdgeVector/papercuts): project status, current situations and friction tracking.
+- [**situations**](https://github.com/EdgeVector/situations), [**papercuts**](https://github.com/EdgeVector/papercuts): current situations and friction tracking.
 - [**lastdb-browser**](https://github.com/EdgeVector/lastdb-browser): a read-only browser for a local LastDB node.
 
 Want to help? Read the [contributing guide](https://github.com/EdgeVector/.github/blob/main/CONTRIBUTING.md).
