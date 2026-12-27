@@ -77,4 +77,5 @@ case "$OPERATION" in
         ;;
     *) exit 1 ;;
 esac
+python3 -IB "$GITHUB_ACTION_PATH/skills.py" "$app" "$revision"
 echo 'ready=true' >> "$GITHUB_OUTPUT"

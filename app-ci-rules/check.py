@@ -13,6 +13,7 @@ Rules
         R2-start  a workflow or CI script that starts lastdbd or downloads the nightly, in a file
                   that never says `lastdb dev`
   R3  Take the SDK as a dependency at a stated version:
+        R3-pin    registry version and lock, or canonical Python generator and manifest
         R3-vendor a vendored SDK folder (vendor/lastdb-app-sdk) or a line that names it
   R4  A workflow can run from a branch:
         R4-trigger a workflow file with no pull_request, workflow_dispatch or workflow_call trigger
@@ -34,6 +35,8 @@ import re
 import subprocess
 import sys
 
+import sdk
+
 MAX_BYTES = 1_000_000
 SKIP_DIRS = ("vendor/", "node_modules/", "dist/", "target/", ".git/")
 SKIP_SUFFIX = (".md", ".lock", ".lockb", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".svg", ".woff", ".woff2", ".gz", ".tgz", ".zip", ".pdf", ".map")
@@ -54,6 +57,8 @@ MESSAGES = {
     "R1-route": "raw node route in a CI script; use the SDK or a `lastdb` command",
     "R1-error": "matches node error text; use the typed error of the SDK",
     "R2-start": "starts lastdbd or downloads the nightly without `lastdb dev`; start the node with `lastdb dev up`",
+    "R3-pin": "declare the published SDK and commit its matching lock or pinned Python generator",
+    "R1-transport": "use the app SDK or the LastDB CLI for node operations",
     "R3-vendor": "vendored SDK; depend on @lastdb/app-sdk (or the Rust crate) at a stated version",
     "R4-trigger": "workflow has no pull_request, workflow_dispatch or workflow_call trigger, so a branch cannot run it",
     "R4-main": "job limited to main; a branch cannot run it (add a workflow_dispatch path, or say why)",
@@ -67,7 +72,7 @@ def tracked_files() -> list[str]:
 
 def read_text(path: str) -> list[str] | None:
     try:
-        if not os.path.isfile(path) or os.path.getsize(path) > MAX_BYTES:
+        if os.path.islink(path) or not os.path.isfile(path) or os.path.getsize(path) > MAX_BYTES:
             return None
         with open(path, "rb") as handle:
             data = handle.read()
@@ -143,8 +148,17 @@ def main() -> int:
     files = tracked_files()
     root_exceptions = read_text(".app-ci-rules") or []
 
+    report, generated = None, None
+    if sdk.MANIFEST in files:
+        try:
+            report, generated = sdk.inspect_app(files, sdk.tracked_text(set(files)))
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError, OSError) as err:
+            # Do not echo attacker-controlled values from a manifest or lock.
+            detail = str(err) if type(err) is ValueError else "check SDK inputs, manifest and declared skill paths"
+            findings.append(("R3-pin", sdk.MANIFEST, 1, detail))
+
     # R3: vendored SDK folder.
-    vendored = sorted(f for f in files if re.match(r"vendor/[^/]*lastdb[^/]*sdk[^/]*/", f) or f.startswith("vendor/lastdb-app-sdk/"))
+    vendored = sorted(f for f in files if sdk.VENDOR.search(f) or re.match(r"vendor/[^/]*lastdb[^/]*sdk[^/]*/", f) or f.startswith("vendor/lastdb-app-sdk/"))
     if vendored and not has_exception_line(root_exceptions):
         folder = "/".join(vendored[0].split("/")[:2])
         manifest = next((f for f in vendored if f.endswith("/package.json")), vendored[0])
@@ -158,6 +172,8 @@ def main() -> int:
         lines = read_text(path)
         if lines is None:
             continue
+        if report:
+            findings.extend(sdk.source_findings(path, lines, report["sdks"], generated, excepted))
         in_ci = path.startswith(CI_DIRS)
         is_workflow = path.startswith(".github/workflows/") and path.endswith((".yml", ".yaml"))
         has_dev = any("lastdb dev" in line for line in lines)
@@ -215,6 +231,13 @@ def main() -> int:
         if len(findings) > 200:
             lines_out.append(f"\n{len(findings) - 200} more findings are in the annotations only.")
         lines_out += ["", "Exception: add `app-ci-rules-ok: <reason>` in a comment on the line or the line above."]
+    if report:
+        report["findings"] = len(findings)
+        lines_out += ["", "### SDK source inventory", "", "```json", json.dumps(report, sort_keys=True), "```"]
+        output = os.environ.get("GITHUB_OUTPUT")
+        if output:
+            with open(output, "a") as handle:
+                print("sdk-inventory=" + json.dumps(report, sort_keys=True), file=handle)
     text_out = "\n".join(lines_out)
     print(text_out)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
